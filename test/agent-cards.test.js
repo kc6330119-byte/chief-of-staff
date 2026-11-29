@@ -124,3 +124,49 @@ describe('a card whose rules could not be read', () => {
     for (const h of drawn.filter((x) => x !== risk)) assert.ok(rulesBlock(h));
   });
 });
+
+// 0.5.0 step 2: a label with nothing after it has no value. Before, "Purpose:" on a line of its own showed the next
+// line as the purpose, with no warning. The sample and the starter have no such line, so none of their answers changed
+// (test/playbook.test.js compares every one of them with 0.4.3's).
+describe('a label with nothing after it, on Agents', () => {
+  let site;
+  before(async () => {
+    site = await startSite({
+      prepare(root) {
+        const agents = path.join(root, '.claude', 'agents');
+        const file = path.join(agents, 'risk-radar.md');
+        fs.writeFileSync(file, fs.readFileSync(file, 'utf8')
+          .replace(/^Purpose:.*$/m, 'Purpose:').replace(/^Last reviewed:.*$/m, 'Last reviewed:   '));
+        fs.writeFileSync(path.join(agents, 'sources-empty.md'), 'Purpose: Has no sources.\nSources:\nLast reviewed: 2026-10-01\n\n1. One rule.\n');
+        // A skill with an empty "Purpose:" still shows its description, as one with no "Purpose:" line does.
+        const skill = path.join(root, '.claude', 'skills', 'empty-purpose');
+        fs.mkdirSync(skill);
+        fs.writeFileSync(path.join(skill, 'SKILL.md'), '---\nname: empty-purpose\ndescription: From the description.\n---\nPurpose:\nSources: `notes/`\nLast reviewed: 2026-10-01\n\n1. One rule.\n');
+      },
+    });
+  });
+  after(async () => { await site?.stop(); });
+
+  test('never takes the next line as its value: the card says "could not read" there, and the page says why', async () => {
+    const view = await site.api.agents();
+    const radar = view.cards.find((c) => c.file === '.claude/agents/risk-radar.md');
+    // The line after "Purpose:" is the "Sources:" line, which used to be shown as the purpose.
+    assert.deepEqual([radar.purposeHtml, radar.lastReviewed, radar.lastReviewedText, radar.reviewDue], [null, null, null, false]);
+    assert.ok(radar.sourcesHtml && radar.rulesHtml.length, 'the rest of the card is read as before');
+    const empty = view.cards.find((c) => c.file === '.claude/agents/sources-empty.md');
+    assert.deepEqual([empty.sources, empty.sourcesHtml, empty.lastReviewed], [null, null, '2026-10-01']);
+    const skill = view.cards.find((c) => c.file === '.claude/skills/empty-purpose/SKILL.md');
+    assert.equal(skill.purposeHtml, 'From the description.');
+    assert.deepEqual(view.warnings.map((w) => `${w.file}: ${w.message}`), [
+      '.claude/agents/risk-radar.md: "Purpose:" line could not read',
+      '.claude/agents/risk-radar.md: "Last reviewed:" date could not read',
+      '.claude/agents/sources-empty.md: "Sources:" line could not read',
+    ]);
+    const html = (await openPage(site, '#/agents')).html();
+    const card = cardsOf(html).find((c) => c.includes('<code>.claude/agents/risk-radar.md</code>'));
+    assert.match(card, /<dt>Purpose<\/dt><dd><span class="cnr">could not read<\/span><\/dd>/);
+    assert.match(card, /<span class="badge badge-unknown">Review date unknown<\/span>/);
+    // A book that names Risk radar as a reader is still matched: its Sources line is read.
+    assert.ok((await site.api.library()).agents.includes('Risk radar'));
+  });
+});

@@ -49,9 +49,12 @@ This section is for the first run only. When the manager types "Set up my worksp
    them, keeping the grammar right, and set "Last reviewed:" to today's date, written
    YYYY-MM-DD. Put the company name in templates/meeting-summary-template.md in place of
    <Company>.
-4. Offer to start a goals file in goals/ for each report. Write only what the manager
+4. In playbook/, set each "Last reviewed:" date and the date of the newest entry in
+   playbook/CHANGELOG.md to today's date, written YYYY-MM-DD. Change nothing else there:
+   leave its wording as it is, and put no name in it.
+5. Offer to start a goals file in goals/ for each report. Write only what the manager
    tells you.
-5. List every file you changed and what changed in each. Then delete this "Setting up
+6. List every file you changed and what changed in each. Then delete this "Setting up
    this workspace" section from this file.
 Never invent people, roles or goals. If the manager skips a question, leave that part as
 it is.

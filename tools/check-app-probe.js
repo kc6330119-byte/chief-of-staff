@@ -1,7 +1,10 @@
 // Run inside the app window by tools/check-app.mjs (app built with --features probe). It uses the pages the
 // way a person would: clicks, form fields, the switch, a reload. It reports by requesting /__probe/<what>,
 // which the app prints. MODE is replaced by the check script: "session", "restart", "welcome", "missing",
-// "missing-files", "unreadable-files", "file-menu", "briefing" (the sample as shipped, for Today's values), "starter" or
+// "missing-files", "unreadable-files", "file-menu", "briefing" (the sample as shipped, for Today's values and its own
+// starter playbook on the Playbook page), "starter" (Today, and its starter playbook), "playbook-none" (a copy of the
+// sample without playbook/, for the page's empty state), "playbook" (a copy of the sample with the tests' full
+// playbook), "playbook-findings" (the same with things the export check finds) or
 // "new-workspace" (New Workspace… on the welcome window, then "Set up in Claude Code").
 // PRIVATE_TEXTS is replaced with the starts of the Manager-only notes and the note between meetings in the briefing
 // workspace, none of which may show on Today.
@@ -249,6 +252,55 @@
       rows, problems: problems.slice(0, 20), problemCount: problems.length,
     };
   };
+  // The Playbook page as drawn (0.5.0): the notice when the workspace has no playbook/ folder, or the version line and
+  // each group's cards with their fields; and anything a person could press or type in, which the page must not have.
+  const playbookState = () => ({
+    page: document.body.dataset.page,
+    current: document.querySelector('.site-nav a[aria-current="page"]')?.dataset.page || null,
+    heading: app.querySelector('h1')?.textContent.trim() || null,
+    error: app.querySelector('.notice-error')?.textContent.trim() || null,
+    notice: document.getElementById('playbook-missing')?.textContent.replace(/\s+/g, ' ').trim() || null,
+    noticeShown: document.getElementById('playbook-missing')?.getClientRects().length > 0,
+    helpLink: document.getElementById('playbook-missing')?.querySelector('a')?.getAttribute('href') || null,
+    version: document.getElementById('playbook-version')?.textContent.replace(/\s+/g, ' ').trim() || null,
+    groups: [...app.querySelectorAll('.playbook-group')].map((g) => ({
+      heading: g.querySelector('h2')?.textContent.trim(),
+      cards: [...g.querySelectorAll('.playbook-card')].map((c) => ({
+        name: c.querySelector('.agent-name')?.textContent.trim(),
+        badge: c.querySelector('.badge')?.textContent.trim(),
+        fields: Object.fromEntries([...c.querySelectorAll('.agent-fields dt')].map((dt) => [dt.textContent.trim(), dt.nextElementSibling?.textContent.replace(/\s+/g, ' ').trim()])),
+        rules: c.querySelector('details.agent-rules summary')?.textContent.trim() ?? null,
+        rulesOpen: c.querySelector('details.agent-rules')?.open ?? null,
+      })),
+    })),
+    // What the export check says (0.5.0 step 2): "Ready to export", or the findings grouped by file, and the app's
+    // "Export…" link.
+    exportCheck: (() => {
+      const box = document.getElementById('playbook-export');
+      if (!box) return null;
+      const first = app.querySelector('.playbook-group');
+      const version = document.getElementById('playbook-version');
+      return {
+        ready: box.classList.contains('is-ready'), blocked: box.classList.contains('is-blocked'),
+        shown: box.getClientRects().length > 0,
+        text: box.querySelector('p')?.textContent.replace(/\s+/g, ' ').trim() || null,
+        files: [...box.querySelectorAll('.export-file')].map((f) => ({
+          file: f.querySelector('code')?.textContent || null,
+          found: [...f.querySelectorAll('.export-finding')].map((li) => li.textContent.replace(/\s+/g, ' ').trim()),
+        })),
+        button: box.querySelector('#playbook-export-button')?.getAttribute('href') || null,
+        buttonText: box.querySelector('#playbook-export-button')?.textContent.trim() || null,
+        belowVersion: !!version && version.getBoundingClientRect().bottom <= box.getBoundingClientRect().top + 0.5,
+        aboveCards: !!first && box.getBoundingClientRect().bottom <= first.getBoundingClientRect().top + 0.5,
+        cutOff: [...box.querySelectorAll('*')].some((el) => el.getBoundingClientRect().right > box.getBoundingClientRect().right + 0.5),
+      };
+    })(),
+    cards: app.querySelectorAll('.agent-card').length,
+    controls: app.querySelectorAll('button, form, input, select, textarea, dialog, a.btn, a[href^="action:"]').length,
+    marks: app.querySelectorAll('.cnr').length,
+    wide: document.documentElement.scrollWidth > window.innerWidth + 1,
+    bad: /undefined|NaN|Invalid Date|Something went wrong/.test(app.innerText),
+  });
   // The People page's columns: in every counted row, each part starts at the same place, whether or not the row has
   // a flag.
   const peopleColumns = () => {
@@ -445,6 +497,74 @@
       await shotLower('today-1100-lower', 'reflections-went-well');
       await resize(1440);
       await report('briefing', result);
+      // ---- Playbook on the sample (0.5.0): opened from the sidebar, as a person would. The sample ships a starter
+      // playbook (step 3), so the page shows its version, that it is ready to export, and its cards ----
+      const playbookLink = document.querySelector('.site-nav a[data-page="playbook"]');
+      playbookLink?.click();
+      await sleep(80);
+      await waitFor(() => !app.querySelector('.loading'), 'the Playbook page to load');
+      await sleep(150);
+      await report('playbook-sample', { link: playbookLink?.querySelector('.nav-label')?.textContent.trim() || null, hash: location.hash, ...playbookState(), layout: sectionLayout('playbook') });
+      await shot('playbook-sample');
+      await report('done');
+      return;
+    }
+    // ---- a copy of the sample with its playbook/ folder taken out: the page explains and links to Help ----
+    if (MODE === 'playbook-none') {
+      const playbookLink = document.querySelector('.site-nav a[data-page="playbook"]');
+      playbookLink?.click();
+      await sleep(80);
+      await waitFor(() => !app.querySelector('.loading'), 'the Playbook page to load');
+      await sleep(150);
+      await report('playbook-empty', { link: playbookLink?.querySelector('.nav-label')?.textContent.trim() || null, hash: location.hash, ...playbookState() });
+      await shot('playbook-empty');
+      await report('done');
+      return;
+    }
+    // ---- a copy of the sample with a full playbook (the tests' fixture): the page at 1440 and 1100 px, and one card's
+    // rules opened ----
+    if (MODE === 'playbook') {
+      for (const width of [1440, 1100]) {
+        await resize(width);
+        await go('#/playbook');
+        await report('playbook-full', { width: window.innerWidth, ...playbookState(), layout: sectionLayout('playbook') });
+        await shot(width === 1440 ? 'playbook' : 'playbook-1100');
+        document.getElementById('playbook-guardrails')?.scrollIntoView({ block: 'end' });
+        await sleep(250);
+        await shot(width === 1440 ? 'playbook-guardrails' : 'playbook-guardrails-1100');
+        window.scrollTo(0, 0);
+      }
+      await resize(1440);
+      await go('#/playbook');
+      const toggle = app.querySelector('.playbook-card details.agent-rules summary');
+      toggle?.click();
+      await sleep(250);
+      const afterClick = playbookState();
+      await report('playbook-rules-open', { opened: afterClick.groups.flatMap((g) => g.cards).filter((c) => c.rulesOpen).map((c) => c.name), layout: sectionLayout('playbook') });
+      await shot('playbook-rules-open');
+      // "Export…", clicked as a person would. The probe build saves where MC_PROBE_EXPORT says instead of showing the
+      // save panel, and prints what it would have said; check-app.mjs reads the kit it wrote.
+      await go('#/playbook');
+      document.getElementById('playbook-export-button')?.click();
+      await sleep(2500);
+      await report('playbook-export-clicked', { hash: location.hash, page: document.body.dataset.page });
+      await report('done');
+      return;
+    }
+    // ---- the same playbook with things the export check finds: the page lists them by file, and "Export…" writes
+    // nothing ----
+    if (MODE === 'playbook-findings') {
+      for (const width of [1440, 1100]) {
+        await resize(width);
+        await go('#/playbook');
+        await report('playbook-findings', { width: window.innerWidth, ...playbookState(), layout: sectionLayout('playbook') });
+        await shot(width === 1440 ? 'playbook-findings' : 'playbook-findings-1100');
+      }
+      await resize(1440);
+      await go('#/playbook');
+      document.getElementById('playbook-export-button')?.click();
+      await sleep(2500);
+      await report('playbook-export-clicked', { hash: location.hash, page: document.body.dataset.page });
       await report('done');
       return;
     }
@@ -463,6 +583,10 @@
         bad: /undefined|NaN|Something went wrong/.test(document.body.innerText),
       });
       await shot('today');
+      // Its starter playbook (0.5.0 step 3), as a new workspace shows it before it is set up.
+      await go('#/playbook');
+      await report('playbook-starter', { ...playbookState(), layout: sectionLayout('playbook') });
+      await shot('playbook');
       await report('done');
       return;
     }
@@ -491,7 +615,7 @@
       const reports = (await json('/api/people')).groups.find((g) => g.key === 'report')?.people || [];
       const someone = reports.find((p) => p.owesYou + p.youOwe > 0) || reports[0];
       const PAGES = [['#/today', 'today'], ['#/meetings', 'meetings'], ['#/board', 'board'], ['#/people', 'people'],
-        [`#/people/${encodeURIComponent(someone?.name || '')}`, 'person'], ['#/agents', 'agents'], ['#/library', 'library']];
+        [`#/people/${encodeURIComponent(someone?.name || '')}`, 'person'], ['#/agents', 'agents'], ['#/playbook', 'playbook'], ['#/library', 'library']];
       for (const width of [1440, 1100]) {
         await resize(width);
         for (const [hash, name] of PAGES) {

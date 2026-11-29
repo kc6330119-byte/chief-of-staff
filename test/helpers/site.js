@@ -239,6 +239,10 @@ function api(site) {
     // Agents
     agents: async () => must(await site.get('/api/agents'), 'agents'),
 
+    // Playbook (0.5.0): the team playbook in playbook/, read-only.
+    playbookRaw: () => site.get('/api/playbook'),
+    playbook: async () => must(await site.get('/api/playbook'), 'playbook'),
+
     // People. showPrivate asks for the text of my notes between meetings, as the "Show private notes" switch does.
     peopleRaw: ({ showPrivate = false } = {}) => site.get(`/api/people${showPrivate ? '?private=1' : ''}`),
     people: async ({ showPrivate = false } = {}) => must(await site.get(`/api/people${showPrivate ? '?private=1' : ''}`), 'people'),
@@ -259,7 +263,7 @@ function api(site) {
       const out = [...(await this.pageShell())];
       out.push(await this.meetingsRaw());
       for (const m of await this.meetings()) out.push(await this.meetingRaw(m.file));
-      out.push(await this.boardRaw(), await site.get('/api/library'), await site.get('/api/agents'), await site.get('/api/corrections'), await this.peopleRaw(), await this.todayRaw());
+      out.push(await this.boardRaw(), await site.get('/api/library'), await site.get('/api/agents'), await this.playbookRaw(), await site.get('/api/corrections'), await this.peopleRaw(), await this.todayRaw());
       // Each person's page (step 7), which holds my notes between meetings (step 8).
       for (const p of (await this.people()).groups.flatMap((g) => g.people)) out.push(await this.personRaw(p.name));
       return out;

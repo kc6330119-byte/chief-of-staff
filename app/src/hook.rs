@@ -8,15 +8,25 @@
 // PostToolUse JSON on stdout, whose additionalContext Claude Code gives Claude next to the tool's result. A file that
 // is not a summary is 0 with nothing said. A payload it can't read, or a summary it can't open, is 0 with one line on
 // stderr: the hook never blocks Claude's work.
+//
+// A save under playbook/ (0.5.0 step 3) gets the team playbook's export check, the one `--check <workspace>
+// --playbook` runs: exit 2 with what the check found in the saved file on stderr, for Claude to fix; otherwise exit 0
+// and PostToolUse JSON that says the file is ready to export. Two other lines can take that one's place, also with
+// exit 0: that an export leaves the file out, for a file under playbook/ that is not one an export carries, and that
+// not all of the check could be done, when people.md could not be read for its names. A summary is handled as
+// before, and first.
 use std::ffi::OsString;
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
+use chief_of_staff_core::playbook::Finding;
 use serde_json::Value;
 
 use crate::check::{self, File, Outcome};
+use crate::workspace::looks_like_workspace;
 
 const MEETINGS_DIR: &str = "meeting-notes";
+const PLAYBOOK_DIR: &str = "playbook";
 
 /// Whether the arguments ask for the hook.
 pub fn wanted(args: &[OsString]) -> bool {
@@ -49,11 +59,17 @@ pub fn run(args: &[OsString], input: &str) -> Outcome {
             None => return passed(format!("{written}: a relative path, and the hook's input has no cwd")),
         }
     }
-    let Some(workspace) = summary_workspace(&path) else { return Outcome { code: 0, stdout: String::new(), stderr: String::new() } };
+    let Some(workspace) = summary_workspace(&path) else {
+        return match playbook_save(&path) {
+            Some((workspace, rel)) => playbook(&workspace, &rel),
+            // Neither a summary nor a file in a workspace's playbook/: nothing is said.
+            None => Outcome { code: 0, stdout: String::new(), stderr: String::new() },
+        };
+    };
     let name = path.file_name().unwrap().to_string_lossy().into_owned();
     match check::could_not_read(workspace, Some(&File::Path(path.clone()))) {
         Err(line) => passed(line),
-        Ok(warnings) if warnings.is_empty() => Outcome { code: 0, stdout: checked(&name), stderr: String::new() },
+        Ok(warnings) if warnings.is_empty() => Outcome { code: 0, stdout: said(&format!("{} checked {name}: nothing could not be read.", *chief_of_staff_core::APP_NAME)), stderr: String::new() },
         Ok(warnings) => {
             let n = warnings.len();
             let mut stderr = format!("{} could not read {n} thing{} in {name}:\n", *chief_of_staff_core::APP_NAME, if n == 1 { "" } else { "s" });
@@ -72,11 +88,66 @@ fn summary_workspace(path: &Path) -> Option<&Path> {
     meetings.parent()
 }
 
-/// The line for Claude when the summary was checked and nothing could not be read, as the PostToolUse JSON Claude Code
-/// reads from a hook that exits 0. Written in the same form as the workspace's check-summary.sh writes its own lines.
-fn checked(name: &str) -> String {
-    let line = format!("{} checked {name}: nothing could not be read.", *chief_of_staff_core::APP_NAME);
-    format!("{{\"hookSpecificOutput\":{{\"hookEventName\":\"PostToolUse\",\"additionalContext\":{}}}}}\n", Value::String(line))
+/// For a file under a workspace's playbook/: the workspace, and the file's path from there, "playbook/rules.md". The
+/// workspace is the nearest folder above the file that holds a playbook/ on the way to it and looks like a workspace,
+/// so a skill's folder that happens to be named playbook is not taken for one. None for any other file.
+fn playbook_save(path: &Path) -> Option<(PathBuf, String)> {
+    // "." and ".." folded away, as the path is written: nothing on the disk is asked.
+    let mut plain = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::ParentDir => { plain.pop(); }
+            Component::CurDir => {}
+            other => plain.push(other.as_os_str()),
+        }
+    }
+    let folder = plain.ancestors().skip(1).find(|a| a.file_name().is_some_and(|n| n == PLAYBOOK_DIR) && a.parent().is_some_and(looks_like_workspace))?;
+    let workspace = folder.parent()?;
+    let rel: Vec<String> = plain.strip_prefix(workspace).ok()?.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+    Some((workspace.to_path_buf(), rel.join("/")))
+}
+
+/// The export check, for the one file under playbook/ that was saved. What the check found in that file goes back to
+/// Claude with exit 2. A finding in another file of the playbook is not this save's, and nothing is said of it:
+/// `--check <workspace> --playbook` and the Playbook page list them all.
+fn playbook(workspace: &Path, rel: &str) -> Outcome {
+    let app = &*chief_of_staff_core::APP_NAME;
+    // A save that has since gone: nothing to say it is ready.
+    if let Err(e) = std::fs::symlink_metadata(workspace.join(rel)) { return passed(format!("{rel}: the file can't be opened: {e}")); }
+    let (found, carried) = match check::playbook_check(workspace) {
+        Ok(checked) => (checked.findings, checked.carried),
+        Err(line) => return passed(line),
+    };
+    // In the file itself, or a link on the way to it.
+    let own: Vec<&Finding> = found.iter().filter(|f| f.file == rel || rel.starts_with(&format!("{}/", f.file))).collect();
+    if !own.is_empty() {
+        let n = own.len();
+        let mut stderr = format!("{app} found {n} thing{} in {rel} that {} the team playbook's export:\n", if n == 1 { "" } else { "s" }, if n == 1 { "blocks" } else { "block" });
+        for f in own { stderr += &check::finding_line(f); stderr.push('\n'); }
+        stderr += "Fix these in the file and save it again.\n";
+        return Outcome { code: 2, stdout: String::new(), stderr };
+    }
+    // Not a file an export carries, such as a skill saved outside a folder of its own: it is not said to be ready, since
+    // an export would leave it behind. There is nothing in it to fix, so Claude's work goes on.
+    if !carried.iter().any(|c| c == rel) {
+        return Outcome { code: 0, stdout: said(&format!("{app} checked {rel}: an export leaves this file out. An export carries playbook/rules.md, \
+            playbook/CHANGELOG.md, each folder in playbook/skills/ that has a SKILL.md, each .md file in playbook/agents/ and each .sh file in playbook/hooks/.")), stderr: String::new() };
+    }
+    // Something outside playbook/ that the check could not do without: people.md, whose names it looks for. The file is
+    // not said to be ready either.
+    let unchecked: Vec<String> = found.iter().filter(|f| f.file != PLAYBOOK_DIR && !f.file.starts_with("playbook/")).map(check::finding_line).collect();
+    let line = if unchecked.is_empty() {
+        format!("{app} checked {rel}: ready to export.")
+    } else {
+        format!("{app} checked {rel}, but not all of the export check could be done: {}.", unchecked.join("; "))
+    };
+    Outcome { code: 0, stdout: said(&line), stderr: String::new() }
+}
+
+/// A line for Claude from a check that passed, as the PostToolUse JSON Claude Code reads from a hook that exits 0.
+/// Written in the same form as the workspace's check-summary.sh writes its own lines.
+fn said(line: &str) -> String {
+    format!("{{\"hookSpecificOutput\":{{\"hookEventName\":\"PostToolUse\",\"additionalContext\":{}}}}}\n", Value::String(line.to_string()))
 }
 
 /// Exit 0, so Claude's work goes on, with one line on stderr saying why nothing was checked.
@@ -199,7 +270,7 @@ mod tests {
             assert_eq!(lines[2], "Fix these in the summary and save it again.");
             assert_eq!(lines.len(), 3);
             // The same lines as the check gives for that summary.
-            let checked = check::run(Ok(check::Args { folder: dir.clone(), file: Some(File::Name("2026-09-15_kevin-sam_1on1.md".into())), json: false }));
+            let checked = check::run(Ok(check::Args { folder: dir.clone(), file: Some(File::Name("2026-09-15_kevin-sam_1on1.md".into())), json: false, playbook: false }));
             assert_eq!(checked.stdout.lines().skip(1).collect::<Vec<_>>(), lines[1..lines.len() - 1]);
         }
         assert_eq!(snapshot(&dir), before);
@@ -232,6 +303,154 @@ mod tests {
         // A relative path is read against cwd.
         let out = hook(&payload("Edit", Path::new("people.md"), &ws));
         assert_eq!((out.code, out.stderr.as_str()), (0, ""));
+    }
+
+    // ---- 0.5.0 step 3: a save under playbook/ ----
+
+    fn ready(rel: &str) -> String {
+        format!("{{\"hookSpecificOutput\":{{\"hookEventName\":\"PostToolUse\",\"additionalContext\":\"Chief of Staff for Managers checked {rel}: ready to export.\"}}}}\n")
+    }
+
+    const SHIPPED: [&str; 5] = ["playbook/rules.md", "playbook/CHANGELOG.md", "playbook/skills/handover-note/SKILL.md",
+        "playbook/skills/incident-summary/SKILL.md", "playbook/hooks/block-destructive.sh"];
+
+    #[test]
+    fn a_playbook_file_with_nothing_in_it_tells_claude_it_is_ready_to_export() {
+        for name in ["sample-workspace", "starter-workspace"] {
+            let ws = repo(name);
+            for rel in SHIPPED {
+                for tool in ["Write", "Edit"] {
+                    let out = hook(&payload(tool, &ws.join(rel), &ws));
+                    assert_eq!((out.code, out.stdout.as_str(), out.stderr.as_str()), (0, ready(rel).as_str(), ""), "{name} {rel} {tool}");
+                }
+            }
+            // From a session started elsewhere, and with the path written a roundabout way.
+            let out = hook(&payload("Write", &ws.join("playbook/skills/../rules.md"), &std::env::temp_dir()));
+            assert_eq!((out.code, out.stdout.as_str()), (0, ready("playbook/rules.md").as_str()), "{name}");
+        }
+        assert_eq!(ready("playbook/rules.md"), "{\"hookSpecificOutput\":{\"hookEventName\":\"PostToolUse\",\"additionalContext\":\"Chief of Staff for Managers checked playbook/rules.md: ready to export.\"}}\n");
+    }
+
+    #[test]
+    fn what_the_check_finds_in_the_saved_playbook_file_exits_2_with_the_lines_for_claude() {
+        let dir = scratch("playbook-findings");
+        copy(&repo("sample-workspace"), &dir);
+        let rules = dir.join("playbook/rules.md");
+        fs::write(&rules, fs::read_to_string(&rules).unwrap() + "4. Ask Dana before a release.\n5. Or write to release-team@example.com.\n").unwrap();
+        let skill = dir.join("playbook/skills/handover-note/SKILL.md");
+        fs::write(&skill, fs::read_to_string(&skill).unwrap().replace("Last reviewed: 2026-09-15", "Last reviewed: soon")).unwrap();
+        let before = snapshot(&dir);
+        for tool in ["Write", "Edit"] {
+            let out = hook(&payload(tool, &rules, &dir));
+            assert_eq!((out.code, out.stdout.as_str()), (2, ""), "{tool}");
+            assert_eq!(out.stderr, "Chief of Staff for Managers found 2 things in playbook/rules.md that block the team playbook's export:\n\
+                playbook/rules.md: line 10: the name \"Dana\", from people.md\n\
+                playbook/rules.md: line 11: an email address: release-team@example.com\n\
+                Fix these in the file and save it again.\n");
+            // Only the saved file's: the skill's own finding is the skill's.
+            let out = hook(&payload(tool, &skill, &dir));
+            assert_eq!((out.code, out.stdout.as_str()), (2, ""));
+            assert_eq!(out.stderr, "Chief of Staff for Managers found 1 thing in playbook/skills/handover-note/SKILL.md that blocks the team playbook's export:\n\
+                playbook/skills/handover-note/SKILL.md: \"Last reviewed:\" date could not read (\"soon\")\n\
+                Fix these in the file and save it again.\n");
+            // And a file with nothing in it is ready, whatever the others hold.
+            let out = hook(&payload(tool, &dir.join("playbook/hooks/block-destructive.sh"), &dir));
+            assert_eq!((out.code, out.stdout.as_str(), out.stderr.as_str()), (0, ready("playbook/hooks/block-destructive.sh").as_str(), ""));
+        }
+        // The same lines as the whole playbook's check gives for those files.
+        let whole = check::run(Ok(check::Args { folder: dir.clone(), file: None, json: false, playbook: true }));
+        assert_eq!(whole.code, 1);
+        assert_eq!(whole.stdout.lines().skip(1).collect::<Vec<_>>(), ["playbook/skills/handover-note/SKILL.md: \"Last reviewed:\" date could not read (\"soon\")",
+            "playbook/rules.md: line 10: the name \"Dana\", from people.md", "playbook/rules.md: line 11: an email address: release-team@example.com"]);
+        assert_eq!(snapshot(&dir), before);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_the_playbook_is_reported_for_a_save_of_it_or_through_it() {
+        let dir = scratch("playbook-link");
+        copy(&repo("sample-workspace"), &dir);
+        std::os::unix::fs::symlink(dir.join("meeting-notes"), dir.join("playbook/skills/notes")).unwrap();
+        std::os::unix::fs::symlink(dir.join("people.md"), dir.join("playbook/skills/handover-note/who.md")).unwrap();
+        for (rel, link) in [("playbook/skills/handover-note/who.md", "playbook/skills/handover-note/who.md"), ("playbook/skills/notes/SKILL.md", "playbook/skills/notes")] {
+            fs::write(dir.join("meeting-notes/SKILL.md"), "x\n").unwrap();
+            let out = hook(&payload("Write", &dir.join(rel), &dir));
+            assert_eq!((out.code, out.stdout.as_str()), (2, ""), "{rel}");
+            assert_eq!(out.stderr, format!("Chief of Staff for Managers found 1 thing in {rel} that blocks the team playbook's export:\n{link}: is a link, not a file\nFix these in the file and save it again.\n"));
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_under_playbook_that_an_export_leaves_out_is_said_to_be_left_out_not_ready() {
+        let dir = scratch("playbook-left-out");
+        copy(&repo("starter-workspace"), &dir);
+        // A skill saved as a loose file, an agent that is not a .md file, and notes beside the rules.
+        for rel in ["playbook/skills/on-call-swap.md", "playbook/agents/release-notes.txt", "playbook/README.md", "playbook/hooks/notes.txt"] {
+            fs::create_dir_all(dir.join(rel).parent().unwrap()).unwrap();
+            fs::write(dir.join(rel), "Purpose: p\n").unwrap();
+            let out = hook(&payload("Write", &dir.join(rel), &dir));
+            assert_eq!((out.code, out.stderr.as_str()), (0, ""), "{rel}");
+            let said: Value = serde_json::from_str(&out.stdout).unwrap();
+            assert_eq!(said.pointer("/hookSpecificOutput/additionalContext").and_then(Value::as_str), Some(format!("Chief of Staff for Managers checked {rel}: an export leaves this file out. \
+                An export carries playbook/rules.md, playbook/CHANGELOG.md, each folder in playbook/skills/ that has a SKILL.md, each .md file in playbook/agents/ and each .sh file in playbook/hooks/.").as_str()), "{rel}");
+        }
+        // Once the skill has a folder of its own with a SKILL.md, a file beside it is carried, and checked.
+        fs::create_dir_all(dir.join("playbook/skills/on-call-swap")).unwrap();
+        fs::write(dir.join("playbook/skills/on-call-swap/SKILL.md"), "---\nname: on-call-swap\ndescription: d\n---\nPurpose: p\nSources: s\nLast reviewed: 2026-11-01\n\n1. One.\n").unwrap();
+        fs::write(dir.join("playbook/skills/on-call-swap/template.md"), "A template.\n").unwrap();
+        let out = hook(&payload("Write", &dir.join("playbook/skills/on-call-swap/template.md"), &dir));
+        assert_eq!((out.code, out.stdout.as_str()), (0, ready("playbook/skills/on-call-swap/template.md").as_str()));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn people_md_that_could_not_be_read_is_said_and_the_file_is_not_called_ready() {
+        let dir = scratch("playbook-people");
+        copy(&repo("sample-workspace"), &dir);
+        fs::write(dir.join("people.md"), "# People\n\nNo table here.\n").unwrap();
+        let out = hook(&payload("Edit", &dir.join("playbook/rules.md"), &dir));
+        assert_eq!((out.code, out.stderr.as_str()), (0, ""));
+        let said: Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!(said.pointer("/hookSpecificOutput/additionalContext").and_then(Value::as_str),
+            Some("Chief of Staff for Managers checked playbook/rules.md, but not all of the export check could be done: people.md: the table could not read, so its names can't be looked for."));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_playbook_folder_that_is_not_a_workspaces_is_passed_over_in_silence() {
+        let dir = scratch("playbook-elsewhere");
+        // A folder named playbook somewhere else, with nothing of a workspace beside it.
+        fs::create_dir_all(dir.join("docs/playbook")).unwrap();
+        fs::write(dir.join("docs/playbook/rules.md"), "Ask Dana.\n").unwrap();
+        let out = hook(&payload("Write", &dir.join("docs/playbook/rules.md"), &dir));
+        assert_eq!((out.code, out.stdout.as_str(), out.stderr.as_str()), (0, "", ""));
+        // A skill named playbook, in a workspace's playbook/: the workspace is the one that looks like a workspace.
+        copy(&repo("sample-workspace"), &dir.join("ws"));
+        fs::create_dir_all(dir.join("ws/playbook/skills/playbook")).unwrap();
+        let skill = dir.join("ws/playbook/skills/playbook/SKILL.md");
+        fs::write(&skill, "---\nname: playbook\ndescription: d\n---\nPurpose: p\nSources: s\nLast reviewed: 2026-09-15\n\n1. One.\n").unwrap();
+        let out = hook(&payload("Write", &skill, &dir.join("ws")));
+        assert_eq!((out.code, out.stdout.as_str()), (0, ready("playbook/skills/playbook/SKILL.md").as_str()));
+        // A workspace kept inside a folder named playbook: its own playbook/ is the one checked.
+        copy(&repo("sample-workspace"), &dir.join("playbook/ws"));
+        let out = hook(&payload("Write", &dir.join("playbook/ws/playbook/rules.md"), &dir));
+        assert_eq!((out.code, out.stdout.as_str()), (0, ready("playbook/rules.md").as_str()));
+        // And a summary in it is a summary, as before.
+        let out = hook(&payload("Write", &dir.join("playbook/ws/meeting-notes/2026-09-15_kevin-sam_1on1.md"), &dir));
+        assert_eq!((out.code, out.stdout.as_str()), (0, PASSED));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_playbook_file_that_is_not_there_exits_0_with_one_line() {
+        let ws = repo("sample-workspace");
+        for rel in ["playbook/gone.md", "playbook/skills/none/SKILL.md"] {
+            let out = hook(&payload("Write", &ws.join(rel), &ws));
+            assert_eq!((out.code, out.stdout.as_str(), out.stderr.lines().count()), (0, "", 1), "{rel}: {}", out.stderr);
+            assert!(out.stderr.starts_with(&format!("Chief of Staff for Managers: {rel}: the file can't be opened: ")), "{}", out.stderr);
+        }
     }
 
     #[test]

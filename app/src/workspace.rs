@@ -279,7 +279,7 @@ fn copy_contents(source: &Path, target: &Path) -> io::Result<()> {
 }
 
 /// The folder as a person reads it, with the home folder shown as "~".
-fn shown(folder: &Path) -> String {
+pub(crate) fn shown(folder: &Path) -> String {
     match std::env::var_os("HOME").map(PathBuf::from) {
         Some(home) if folder.starts_with(&home) => format!("~/{}", folder.strip_prefix(&home).unwrap().display()),
         _ => folder.display().to_string(),

@@ -120,8 +120,8 @@ try {
   const minOs = read('LSMinimumSystemVersion');
   check(`the minimum macOS version is ${CONF.bundle.macOS.minimumSystemVersion}`, minOs === CONF.bundle.macOS.minimumSystemVersion, minOs);
   const version = read('CFBundleShortVersionString');
-  check(`Info.plist's version is 0.4.3 (CFBundleShortVersionString), as in tauri.conf.json and package.json`,
-    version === '0.4.3' && CONF.version === '0.4.3' && PKG.version === '0.4.3', `${version}; tauri.conf.json ${CONF.version}; package.json ${PKG.version}`);
+  check(`Info.plist's version is 0.5.0 (CFBundleShortVersionString), as in tauri.conf.json and package.json`,
+    version === '0.5.0' && CONF.version === '0.5.0' && PKG.version === '0.5.0', `${version}; tauri.conf.json ${CONF.version}; package.json ${PKG.version}`);
 
   // 7. The sample inside: the three book-notes files are placeholders, there is no board.json or notes file, and its
   //    ledger is the repository's (0.3.0).
@@ -216,6 +216,24 @@ try {
     });
   }
 
+  // 12b. The starter playbook (0.5.0): the bundled sample and starter each have playbook/ with its five files, as in the
+  //      repository, and the check-summary.sh that hands a save under playbook/ to the app.
+  const PLAYBOOK_FILES = ['CHANGELOG.md', 'hooks/block-destructive.sh', 'rules.md', 'skills/handover-note/SKILL.md', 'skills/incident-summary/SKILL.md'];
+  for (const [name, shipped] of [['sample', sample], ['starter', starter]]) {
+    check(`the ${name} has the starter playbook: playbook/ with its rules, two skills, one guardrail and changelog, as in the repository, and nothing else there`, () => {
+      const found = [];
+      const walkPlaybook = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const a = path.join(d, e.name); if (e.isDirectory()) walkPlaybook(a); else found.push(path.relative(path.join(shipped, 'playbook'), a)); } };
+      walkPlaybook(path.join(shipped, 'playbook'));
+      const differ = PLAYBOOK_FILES.filter((rel) => !fs.existsSync(path.join(shipped, 'playbook', rel))
+        || !fs.readFileSync(path.join(shipped, 'playbook', rel)).equals(fs.readFileSync(path.join(REPO, `${name}-workspace`, 'playbook', rel))));
+      return [found.sort().join() === PLAYBOOK_FILES.join() && differ.length === 0, `found ${found.sort().join(', ')}${differ.length ? `; differ: ${differ.join(', ')}` : ''}`];
+    });
+    check(`the ${name}'s check-summary.sh is the updated one: a save under playbook/ goes to the app as one under meeting-notes/ does`, () => {
+      const text = fs.readFileSync(path.join(shipped, '.claude', 'hooks', 'check-summary.sh'), 'utf8');
+      return [text.includes('\n  */meeting-notes/* | */playbook/*) ;;\n') && text === fs.readFileSync(path.join(REPO, `${name}-workspace`, '.claude', 'hooks', 'check-summary.sh'), 'utf8')];
+    });
+  }
+
   // 13. The notarized app's check (0.4.0 step 1's check, on the release build): a copy of the app quarantined as a
   //     download is, run with --check on its own bundled sample. It must print "Nothing could not be read" and exit 0,
   //     with no window and no Gatekeeper prompt, and leave the sample as it was.
@@ -256,7 +274,7 @@ try {
   // 15. The command line (0.4.1) on the release app: --help and --version print and exit 0, --bogus prints the help on
   //     stderr and exits 2. Each ends by itself with no window and no Gatekeeper prompt, and writes nothing in an
   //     empty home folder.
-  const VERSION_LINE = `${CONF.productName} 0.4.3\n`;
+  const VERSION_LINE = `${CONF.productName} 0.5.0\n`;
   const cliHome = path.join(REPO, 'target', 'dist', 'check-cli-home');
   const cli = async (args) => {
     fs.rmSync(cliHome, { recursive: true, force: true });
@@ -270,7 +288,7 @@ try {
   try {
     const help = await cli(['--help']);
     check('the release app with --help exits 0 and prints the help, opening no window',
-      help.code === 0 && help.stdout.startsWith(VERSION_LINE) && ['--check', '--file', '--json', '--hook', '--help, -h', '--version'].every((o) => help.stdout.includes(`\n  ${o}`))
+      help.code === 0 && help.stdout.startsWith(VERSION_LINE) && ['--check', '--file', '--playbook', '--json', '--hook', '--help, -h', '--version'].every((o) => help.stdout.includes(`\n  ${o}`))
       && help.stderr === '' && quiet(help), about(help));
     const version = await cli(['--version']);
     check(`the release app with --version exits 0 and prints "${VERSION_LINE.trim()}", opening no window`,
@@ -278,6 +296,13 @@ try {
     const bogus = await cli(['--bogus']);
     check('the release app with --bogus exits 2 and prints "Unknown option: --bogus" and the help, opening no window',
       bogus.code === 2 && bogus.stdout === '' && bogus.stderr === `Unknown option: --bogus\n\n${help.stdout}` && quiet(bogus), about(bogus));
+    // 18. The team playbook's export check from the command line (0.5.0), on the app's own bundled workspaces.
+    const playbookCheck = await cli(['--check', sample, '--playbook']);
+    check('the release app with --check <bundled sample> --playbook exits 0 and prints "Ready to export", opening no window',
+      playbookCheck.code === 0 && playbookCheck.stdout === 'Ready to export\n' && playbookCheck.stderr === '' && quiet(playbookCheck), about(playbookCheck));
+    const starterCheck = await cli(['--check', starter, '--playbook']);
+    check('…and the same on its bundled starter',
+      starterCheck.code === 0 && starterCheck.stdout === 'Ready to export\n' && starterCheck.stderr === '' && quiet(starterCheck), about(starterCheck));
   } finally {
     fs.rmSync(cliHome, { recursive: true, force: true });
   }
@@ -298,8 +323,15 @@ try {
         fs.writeFileSync(copy, text.replace('"/Applications/Chief of Staff for Managers.app"', JSON.stringify(path.join(hookDir, 'system', `${CONF.productName}.app`))));
         const payload = JSON.stringify({ hook_event_name: 'PostToolUse', tool_name: 'Write', tool_input: { file_path: '/ws/meeting-notes/x.md' } });
         const r = spawnSync('/bin/sh', [copy], { input: payload, env: { PATH: '/usr/bin:/bin', HOME: path.join(hookDir, 'home') }, encoding: 'utf8', timeout: 20000 });
-        const told = r.status === 0 && r.stderr === '' && r.stdout === `${JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: 'Chief of Staff for Managers isn\'t installed, so this summary wasn\'t checked.' } })}\n`;
-        return [loop && json && told, [loop ? '' : 'no loop over both folders', json ? '' : 'no PostToolUse JSON', told ? '' : `with no app: exit ${r.status}, stdout ${JSON.stringify(r.stdout)}, stderr ${JSON.stringify(r.stderr)}`].filter(Boolean).join('; ')];
+        const notInstalled = `${JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: 'Chief of Staff for Managers isn\'t installed, so this summary wasn\'t checked.' } })}\n`;
+        const told = r.status === 0 && r.stderr === '' && r.stdout === notInstalled;
+        // 0.5.0: a save under playbook/ is passed on too, so with no app it gets the same line; any other save gets none.
+        const save = (file) => spawnSync('/bin/sh', [copy], { input: JSON.stringify({ hook_event_name: 'PostToolUse', tool_name: 'Write', tool_input: { file_path: file } }), env: { PATH: '/usr/bin:/bin', HOME: path.join(hookDir, 'home') }, encoding: 'utf8', timeout: 20000 });
+        const inPlaybook = save('/ws/playbook/rules.md');
+        const elsewhere = save('/ws/people.md');
+        const passedOn = inPlaybook.status === 0 && inPlaybook.stdout === notInstalled && elsewhere.status === 0 && elsewhere.stdout === '' && elsewhere.stderr === '';
+        return [loop && json && told && passedOn, [loop ? '' : 'no loop over both folders', json ? '' : 'no PostToolUse JSON', told ? '' : `with no app: exit ${r.status}, stdout ${JSON.stringify(r.stdout)}, stderr ${JSON.stringify(r.stderr)}`,
+          passedOn ? '' : `a save under playbook/: exit ${inPlaybook.status}, stdout ${JSON.stringify(inPlaybook.stdout)}; elsewhere: exit ${elsewhere.status}, stdout ${JSON.stringify(elsewhere.stdout)}`].filter(Boolean).join('; ')];
       });
     }
     // 17. A pass is said to Claude (0.4.3): the release app, started by the sample's check-summary.sh on a summary in
@@ -317,6 +349,27 @@ try {
       const want = `${JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: `${CONF.productName} checked ${SUMMARY}: nothing could not be read.` } })}\n`;
       const wrote = fs.readdirSync(path.join(hookDir, 'home')).length > 0;
       return [r.status === 0 && r.stdout === want && r.stderr === '' && !wrote, `exit ${r.status}, stdout ${JSON.stringify(r.stdout)}, stderr ${JSON.stringify((r.stderr || '').slice(0, 200))}${wrote ? ', wrote to its home folder' : ''}`];
+    });
+    // 19. The check on a playbook save (0.5.0): the same script hands a save under playbook/ to the release app, which
+    //     runs the export check and tells Claude the file is ready to export. With no app, the script says so.
+    check('the release app, started by the sample\'s check-summary.sh on a file in its bundled sample\'s playbook/, exits 0 and tells Claude it is ready to export: PostToolUse JSON on stdout, nothing on stderr, nothing written', () => {
+      const text = fs.readFileSync(path.join(sample, '.claude', 'hooks', 'check-summary.sh'), 'utf8');
+      const said = [];
+      let ok = true;
+      for (const rel of ['playbook/rules.md', 'playbook/hooks/block-destructive.sh']) {
+        fs.rmSync(hookDir, { recursive: true, force: true });
+        for (const d of ['system', 'home']) fs.mkdirSync(path.join(hookDir, d), { recursive: true });
+        fs.symlinkSync(app, path.join(hookDir, 'system', `${CONF.productName}.app`));
+        const copy = path.join(hookDir, 'check-summary.sh');
+        fs.writeFileSync(copy, text.replace('"/Applications/Chief of Staff for Managers.app"', JSON.stringify(path.join(hookDir, 'system', `${CONF.productName}.app`))));
+        const payload = JSON.stringify({ hook_event_name: 'PostToolUse', tool_name: 'Edit', cwd: sample, tool_input: { file_path: path.join(sample, rel) } });
+        const r = spawnSync('/bin/sh', [copy], { input: payload, env: { PATH: '/usr/bin:/bin', HOME: path.join(hookDir, 'home') }, encoding: 'utf8', timeout: 20000 });
+        const want = `${JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: `${CONF.productName} checked ${rel}: ready to export.` } })}\n`;
+        const wrote = fs.readdirSync(path.join(hookDir, 'home')).length > 0;
+        if (!(r.status === 0 && r.stdout === want && r.stderr === '' && !wrote)) ok = false;
+        said.push(`${rel}: exit ${r.status}, stdout ${JSON.stringify(r.stdout)}, stderr ${JSON.stringify((r.stderr || '').slice(0, 200))}${wrote ? ', wrote to its home folder' : ''}`);
+      }
+      return [ok, said.join('; ')];
     });
   } finally {
     fs.rmSync(hookDir, { recursive: true, force: true });

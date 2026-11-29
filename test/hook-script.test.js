@@ -5,12 +5,14 @@
 // first app, in /Applications then ~/Applications, that is 0.4.0 or later, and with none it tells Claude so through
 // PostToolUse's additionalContext, with exit 0. These tests run it with sh and stand-in apps in a temporary folder: the
 // script with /Applications moved there, and HOME set to it. 0.4.3: the app says on stdout when a summary passed, and
-// the script passes the app's stdout through as it is.
+// the script passes the app's stdout through as it is. 0.5.0: a save under playbook/ goes to the app too, which runs the
+// team playbook's export check on it; nothing else about the script changed.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { after, before, describe, test } from 'node:test';
 import { SITE_DIR, snapshot } from './helpers/site.js';
 
@@ -126,6 +128,15 @@ describe('the hook in .claude/settings.json', () => {
     assert.equal(syntax.status, 0, syntax.stderr);
   });
 
+  // 0.5.0: the one change is which saves go to the app. With that line as it was, the script's code is 0.4.3's.
+  test('a save under playbook/ is passed on as one under meeting-notes/ is, and nothing else in the script\'s code changed', () => {
+    const code = script.split('\n').filter((l) => !l.trimStart().startsWith('#')).join('\n');
+    const now = '  */meeting-notes/* | */playbook/*) ;;';
+    assert.equal(code.split(now).length, 2, 'the case line, once');
+    const before = code.replace(now, '  */meeting-notes/*) ;;');
+    assert.equal(crypto.createHash('sha256').update(before).digest('hex'), '33cb9f2ffc58e0f6d22a6238ce4c4a20bf0146ed679bea3691ab640512d5a21d');
+  });
+
   test('the command, as Claude Code runs it with CLAUDE_PROJECT_DIR, runs the workspace\'s script', () => {
     const p = place();
     fakeApp(p.system, '0.4.0', { log: p.log, code: 2 });
@@ -138,7 +149,7 @@ describe('the hook in .claude/settings.json', () => {
 });
 
 describe('check-summary.sh', () => {
-  test('a save outside meeting-notes/: exit 0, nothing said, and the app is not started', () => {
+  test('a save outside meeting-notes/ and playbook/: exit 0, nothing said, and the app is not started', () => {
     const p = place();
     fakeApp(p.system, '0.4.0', { log: p.log });
     for (const input of [...PAYLOADS.map((x) => JSON.stringify(x)), payload('Write', path.join(SAMPLE, 'people.md'), SAMPLE),
@@ -146,6 +157,26 @@ describe('check-summary.sh', () => {
       assert.deepEqual(hook(p, input), { code: 0, stdout: '', stderr: '' }, input);
     }
     assert.deepEqual(started(p), []);
+  });
+
+  test('a save under playbook/ (0.5.0): the app is started with --hook and the payload on stdin, and its answer is the script\'s', () => {
+    for (const rel of ['playbook/rules.md', 'playbook/CHANGELOG.md', 'playbook/skills/handover-note/SKILL.md', 'playbook/hooks/block-destructive.sh']) {
+      for (const [tool, code] of [['Write', 2], ['Edit', 0]]) {
+        const p = place();
+        const says = code ? undefined : toClaude(`Chief of Staff for Managers checked ${rel}: ready to export.`).trimEnd();
+        fakeApp(p.system, '0.5.0', { log: p.log, code, says });
+        const input = payload(tool, path.join(SAMPLE, rel), SAMPLE);
+        assert.deepEqual(hook(p, input), { code, stdout: says === undefined ? '' : `${says}\n`, stderr: `0.5.0 --hook: ${input}\n` }, rel);
+        assert.deepEqual(started(p), ['0.5.0 --hook'], rel);
+      }
+    }
+    // With no app, or one too old to have --hook, it is as for a summary: exit 0 and the script's own line.
+    const none = place();
+    assert.deepEqual(hook(none, payload('Write', path.join(SAMPLE, 'playbook', 'rules.md'), SAMPLE)), NOT_INSTALLED);
+    const old = place();
+    fakeApp(old.system, '0.3.3', { log: old.log });
+    assert.deepEqual(hook(old, payload('Write', path.join(SAMPLE, 'playbook', 'rules.md'), SAMPLE)), TOO_OLD);
+    assert.deepEqual(started(old), []);
   });
 
   test('no app in /Applications or ~/Applications: exit 0, and the line for Claude as PostToolUse JSON on stdout', () => {
@@ -277,8 +308,32 @@ describe('check-summary.sh', () => {
     assert.deepEqual(snapshot(ws), before);
   });
 
+  test('with the real app (0.5.0): a playbook file with a name from people.md comes back to Claude with exit 2, and one with nothing in it as ready to export', () => {
+    buildApp();
+    const p = place();
+    const contents = path.join(p.system, APP, 'Contents');
+    fs.mkdirSync(path.join(contents, 'MacOS'), { recursive: true });
+    fs.writeFileSync(path.join(contents, 'Info.plist'), plist('0.5.0'));
+    fs.symlinkSync(APP_BIN, path.join(contents, 'MacOS', 'chief-of-staff'));
+    const ws = path.join(p.dir, 'ws');
+    fs.cpSync(SAMPLE, ws, { recursive: true });
+    const rules = path.join(ws, 'playbook', 'rules.md');
+    fs.appendFileSync(rules, '4. Ask Dana before a release.\n');
+    const before = snapshot(ws);
+    assert.deepEqual(hook(p, payload('Edit', rules, ws)), {
+      code: 2,
+      stdout: '',
+      stderr: 'Chief of Staff for Managers found 1 thing in playbook/rules.md that blocks the team playbook\'s export:\nplaybook/rules.md: line 10: the name "Dana", from people.md\nFix these in the file and save it again.\n',
+    });
+    // Another file of the same playbook has nothing in it, so its save passes: the finding is not that file's.
+    const skill = path.join(ws, 'playbook', 'skills', 'handover-note', 'SKILL.md');
+    assert.deepEqual(hook(p, payload('Write', skill, ws)), { code: 0, stdout: toClaude('Chief of Staff for Managers checked playbook/skills/handover-note/SKILL.md: ready to export.'), stderr: '' });
+    assert.deepEqual(snapshot(ws), before);
+  });
+
   test('writes nothing: its folders, home, temp folder and working folder are unchanged after every kind of run', () => {
-    const cases = [[null, summaryPayload()], ['0.3.3', summaryPayload()], ['0.4.0', summaryPayload()], ['0.4.0', payload('Write', path.join(SAMPLE, 'people.md'), SAMPLE)]];
+    const cases = [[null, summaryPayload()], ['0.3.3', summaryPayload()], ['0.4.0', summaryPayload()], ['0.4.0', payload('Write', path.join(SAMPLE, 'people.md'), SAMPLE)],
+      [null, payload('Write', path.join(SAMPLE, 'playbook', 'rules.md'), SAMPLE)], ['0.4.0', payload('Edit', path.join(SAMPLE, 'playbook', 'rules.md'), SAMPLE)]];
     for (const [version, input] of cases) {
       const p = place();
       if (version) fakeApp(p.system, version, { log: p.log });
@@ -289,7 +344,7 @@ describe('check-summary.sh', () => {
       assert.deepEqual(watched.map(snapshot), before, String(version));
       const after = snapshot(path.dirname(p.copy));
       // Only the stand-in app's own log, when it was started.
-      assert.deepEqual(Object.keys(after).filter((k) => after[k] !== script[k]), version === '0.4.0' && input.includes('/meeting-notes/') ? ['log'] : [], String(version));
+      assert.deepEqual(Object.keys(after).filter((k) => after[k] !== script[k]), version === '0.4.0' && /\/(meeting-notes|playbook)\//.test(input) ? ['log'] : [], String(version));
     }
   });
 });

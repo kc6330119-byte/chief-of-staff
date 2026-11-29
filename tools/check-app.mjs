@@ -12,13 +12,23 @@
 //     draws 6 weeks and 18 points, Search finds Riley among the action items, meetings and people, no private note text
 //     or Manager-only note is on the page, and nothing is written; the starter's Today has no errors; screenshots of
 //     Today at 1440 and 1100 px and with Last week picked
-//   - the sidebar is Today, Meetings, Board, People, Agents, Library; at 1440 and 1100 px People, one person's page
+//   - the sidebar is Today, Meetings, Board, People, Agents, Playbook, Library; at 1440 and 1100 px People, one person's page
 //     and Agents (with "Rules learned") are drawn with nothing overflowing and nothing cut off, and People's columns
 //     line up whether or not a row has a flag; #/corrections opens
 //     Agents at "Rules learned"
 //   - Agents shows the coach, every agent file (five in the sample) and every skill; each card's rules start closed behind
 //     "Rules (N)", a click opens one card and leaves the others closed, and all are closed again after a page load;
 //     screenshots of the page with every card closed and with one open
+//   - Export (0.5.0 step 2): on the full playbook the page says "Ready to export" and "Export…" writes the kit to a new
+//     folder (the probe build is told where, in place of the save panel) and leaves the workspace as it was; on a
+//     playbook the check finds things in, the page lists them by file and "Export…" writes nothing; the File menu
+//     has Export Team Playbook…
+//   - Playbook (0.5.0): in the sample and in the starter, the page opens on the starter playbook they ship (step 3):
+//     version 1.0.0, "Ready to export", the rules, two skills and one guardrail, nothing it could not read; on a copy
+//     of the sample with playbook/ taken out it shows the empty state, with its link to Help; on a copy of the sample
+//     with the tests' full playbook, at 1440 and 1100 px, it shows
+//     the version and its date and the four groups' cards, a guardrail's card says what it blocks, nothing can be pressed
+//     or typed in, nothing overflows, and no run writes anything; screenshots of each
 //   - Meetings (0.3.2): the warnings are grouped by kind, most first, each with its count, and each group opens to its
 //     files; the counts add up to the total in the first line, which is the core's count and Today's last line;
 //     a screenshot with every group open
@@ -198,6 +208,9 @@ async function run(profile, label, env, { timeout = 180000, untilWindow = false 
     if (refused) events.push({ run: label, what: 'action-refused', data: JSON.parse(refused[1]) });
     const dialog = line.match(/^\[probe\] dialog (\{.*\})$/);
     if (dialog) events.push({ run: label, what: 'dialog', data: JSON.parse(dialog[1]) });
+    // An export (0.5.0 step 2): the save panel it would have shown, what it would have said, and how it ended.
+    const exported = line.match(/^\[probe\] export (panel|told|warned|outcome) (".*")$/);
+    if (exported) events.push({ run: label, what: `export-${exported[1]}`, data: JSON.parse(exported[2]) });
     const asked = line.match(/^\[probe\] GET (\/api\/meeting\?\S*) -> (\d+)/);
     if (asked) meetingRequests.push({ run: label, target: asked[1], status: Number(asked[2]) });
     const m = line.match(/^\[probe\] GET \/__probe\/([\w-]+)\?(\S*) -> /);
@@ -302,6 +315,43 @@ await run('debug', 'starter', { MC_PROBE_WORKSPACE: wsStarter, MC_PROBE: probeSc
 const briefingChanged = changed(briefingBefore, hashTree(wsBriefing));
 const starterChanged = changed(starterBefore, hashTree(wsStarter));
 
+// The Playbook page on a copy of the sample with its playbook/ taken out: the empty state. The run may not change it.
+const wsNoPlaybook = `${WS}-no-playbook`;
+fs.cpSync(DATA, wsNoPlaybook, { recursive: true });
+fs.writeFileSync(path.join(wsNoPlaybook, '.sample-workspace'), 'Marks this copy as the sample, so the demo badge shows.\n');
+fs.rmSync(path.join(wsNoPlaybook, 'playbook'), { recursive: true, force: true });
+const noPlaybookBefore = hashTree(wsNoPlaybook);
+await run('debug', 'playbook-none', { MC_PROBE_WORKSPACE: wsNoPlaybook, MC_PROBE: probeScript('playbook-none') }, { timeout: 60000 });
+const noPlaybookChanged = changed(noPlaybookBefore, hashTree(wsNoPlaybook));
+
+// The Playbook page on a copy of the sample that holds the tests' full playbook (0.5.0). The run may not change it.
+const PLAYBOOK_FIXTURE = path.join(REPO, 'test', 'fixtures', 'playbook-full');
+const wsPlaybook = `${WS}-playbook`;
+fs.cpSync(DATA, wsPlaybook, { recursive: true });
+fs.writeFileSync(path.join(wsPlaybook, '.sample-workspace'), 'Marks this copy as the sample, so the demo badge shows.\n');
+// The fixture's playbook in place of the one the sample ships (0.5.0 step 3).
+fs.rmSync(path.join(wsPlaybook, 'playbook'), { recursive: true, force: true });
+fs.cpSync(PLAYBOOK_FIXTURE, wsPlaybook, { recursive: true });
+const playbookBefore = hashTree(wsPlaybook);
+// "Export…" on that page saves here, in place of the save panel (0.5.0 step 2).
+const exportPlace = `${WS}-exports`;
+fs.mkdirSync(exportPlace, { recursive: true });
+await run('debug', 'playbook', { MC_PROBE_WORKSPACE: wsPlaybook, MC_PROBE: probeScript('playbook'), MC_PROBE_EXPORT: exportPlace }, { timeout: 90000 });
+const playbookChanged = changed(playbookBefore, hashTree(wsPlaybook));
+
+// The same playbook with things the export check finds: a name from people.md and an email address in the rules, the
+// words "Manager-only" in the changelog, and a link to people.md among the agents. "Export…" may write nothing.
+const wsFindings = `${WS}-playbook-findings`;
+fs.cpSync(wsPlaybook, wsFindings, { recursive: true });
+fs.appendFileSync(path.join(wsFindings, 'playbook', 'rules.md'), '5. Ask Dana before a release.\n6. Send the notes to release-team@example.com.\n');
+fs.appendFileSync(path.join(wsFindings, 'playbook', 'CHANGELOG.md'), '- Taken from a Manager-only note.\n');
+fs.symlinkSync(path.join(wsFindings, 'people.md'), path.join(wsFindings, 'playbook', 'agents', 'people.md'));
+const findingsPlace = `${WS}-exports-findings`;
+fs.mkdirSync(findingsPlace, { recursive: true });
+const findingsBefore = hashTree(wsFindings);
+await run('debug', 'playbook-findings', { MC_PROBE_WORKSPACE: wsFindings, MC_PROBE: probeScript('playbook-findings'), MC_PROBE_EXPORT: findingsPlace }, { timeout: 90000 });
+const findingsChanged = changed(findingsBefore, hashTree(wsFindings));
+
 // The File menu, opened over the Help page, for its screenshot.
 await run('debug', 'file-menu', { MC_PROBE_WORKSPACE: WS, MC_PROBE: probeScript('file-menu') }, { timeout: 60000 });
 
@@ -377,6 +427,69 @@ const SAMPLE_TILES = {
   'team-alerts': ['Team alerts', '0', 'No one flagged'],
 };
 const SAMPLE_OVERDUE = ['A-260505-2', 'A-260505-3', 'A-260505-4', 'A-260915-4'];
+// Playbook (0.5.0): the starter playbook the sample and the starter ship, the empty state without one, and the
+// fixture's playbook as the page should show it. A guardrail's "Blocks" is its script's "# Blocks:" line, without the
+// code marks.
+const playbookEmpty = one('playbook-empty', 'playbook-none');
+const playbookSample = one('playbook-sample', 'briefing');
+const playbookStarter = one('playbook-starter', 'starter');
+const shippedBlocks = (ws) => fs.readFileSync(path.join(REPO, ws, 'playbook', 'hooks', 'block-destructive.sh'), 'utf8').match(/^# Blocks: (.*)$/m)[1].replace(/`/g, '');
+// The starter playbook as the page shows it: `date` is its changelog's, as the page writes a date.
+const shippedOk = (x, ws, date) => !!x && x.page === 'playbook' && x.current === 'playbook' && x.heading === 'Playbook' && !x.error && !x.notice && !x.wide && !x.bad
+  && x.version === `Version 1.0.0 · ${date}`
+  && x.groups.map((g) => `${g.heading}:${g.cards.length}`).join() === 'Rules:1,Skills:2,Agents:0,Guardrails:1'
+  && x.groups.flatMap((g) => g.cards).map((c) => c.name).join() === 'Standing rules,Handover note,Incident summary,Block destructive'
+  && x.groups[0].cards[0].rules === 'Rules (3)' && x.groups[1].cards.map((c) => c.rules).join() === 'Rules (5),Rules (7)'
+  && x.groups[3].cards[0].fields.Blocks === shippedBlocks(ws) && x.groups[3].cards[0].fields.Tool === 'Bash' && x.groups[3].cards[0].rules === null
+  && x.groups.flatMap((g) => g.cards).every((c) => c.fields.Purpose && c.fields['Last reviewed'] && c.rulesOpen !== true)
+  // Nothing it could not read, and its one control is the app's "Export…" link, under "Ready to export".
+  && x.marks === 0 && x.controls === 1 && x.exportCheck?.ready && !x.exportCheck.blocked && x.exportCheck.files.length === 0
+  && x.exportCheck.text === 'Ready to export. The check found nothing that has to stay in this workspace.' && x.exportCheck.button === 'action:export-playbook'
+  && x.layout.problemCount === 0;
+const playbookFull = ev('playbook-full', 'playbook');
+const hooksDir = path.join(PLAYBOOK_FIXTURE, 'playbook', 'hooks');
+const fixtureBlocks = fs.readdirSync(hooksDir).filter((f) => f.endsWith('.sh')).sort()
+  .map((f) => fs.readFileSync(path.join(hooksDir, f), 'utf8').match(/^# Blocks: (.*)$/m)[1].replace(/`/g, ''));
+const playbookFullOk = (x) => !!x && x.page === 'playbook' && x.current === 'playbook' && !x.error && !x.notice && !x.wide && !x.bad
+  && x.version === 'Version 1.2.0 · Oct 1, 2026'
+  && x.groups.map((g) => `${g.heading}:${g.cards.length}`).join() === 'Rules:1,Skills:2,Agents:1,Guardrails:2'
+  && x.groups[0].cards[0].name === 'Standing rules' && x.groups[0].cards[0].rules === 'Rules (4)'
+  && x.groups[3].cards.map((c) => c.fields.Blocks).join('|') === fixtureBlocks.join('|') && x.groups[3].cards.every((c) => c.rules === null)
+  // In the sample, review age counts to its newest meeting, Sep 22: the two items reviewed on Aug 15 are due.
+  && x.groups.flatMap((g) => g.cards).map((c) => c.badge).join() === 'Reviewed,Review due,Reviewed,Reviewed,Reviewed,Review due'
+  && x.groups.flatMap((g) => g.cards).every((c) => c.fields.Purpose && c.fields['Last reviewed'] && c.rulesOpen !== true)
+  // Its one control is the app's "Export…" link.
+  && x.controls === 1 && x.marks === 0
+  && x.layout.blocks.join() === 'Rules,Skills,Agents,Guardrails' && x.layout.rows === 10 && x.layout.problemCount === 0;
+// The export (0.5.0 step 2). On the full playbook: "Ready to export", and the kit "Export…" wrote. With findings: the
+// list by file, and nothing written.
+const readyOk = (x) => !!x?.exportCheck && x.exportCheck.ready && !x.exportCheck.blocked && x.exportCheck.shown
+  && x.exportCheck.text === 'Ready to export. The check found nothing that has to stay in this workspace.'
+  && x.exportCheck.files.length === 0 && x.exportCheck.button === 'action:export-playbook' && x.exportCheck.buttonText === 'Export…'
+  && x.exportCheck.belowVersion && x.exportCheck.aboveCards && !x.exportCheck.cutOff;
+const FINDINGS = [
+  ['playbook/agents/people.md', ['is a link, not a file']],
+  ['playbook/CHANGELOG.md', ['line 15: the words "Manager-only"']],
+  ['playbook/rules.md', ['line 11: the name "Dana", from people.md', 'line 12: an email address: release-team@example.com']],
+];
+const playbookFindings = ev('playbook-findings', 'playbook-findings');
+const findingsOk = (x) => !!x?.exportCheck && x.exportCheck.blocked && !x.exportCheck.ready && x.exportCheck.shown
+  && x.exportCheck.text === 'Not ready to export. The check found 4 things in 3 files. Nothing is exported until they are gone.'
+  && JSON.stringify(x.exportCheck.files.map((f) => [f.file, f.found])) === JSON.stringify(FINDINGS)
+  && x.exportCheck.button === 'action:export-playbook' && x.exportCheck.belowVersion && x.exportCheck.aboveCards && !x.exportCheck.cutOff
+  && !x.error && !x.wide && !x.bad && x.layout.problemCount === 0
+  // The link is listed as something that could not be read; the cards for the real files are all there.
+  && x.groups.map((g) => `${g.heading}:${g.cards.length}`).join() === 'Rules:1,Skills:2,Agents:1,Guardrails:2';
+const KIT_NAME = 'team-playbook-1.2.0';
+const kitDir = path.join(exportPlace, KIT_NAME);
+const kitFiles = fs.existsSync(kitDir) ? hashTree(kitDir) : {};
+const fixtureFiles = hashTree(path.join(PLAYBOOK_FIXTURE, 'playbook'));
+const KIT_MADE = ['.claude-plugin/marketplace.json', '.claude-plugin/plugin.json', 'README.md', 'hooks/hooks.json', 'settings-hooks.json'];
+const kitList = Object.keys(kitFiles).filter((f) => f !== './' && !f.endsWith('/')).sort();
+const kitOk = kitList.length === Object.keys(fixtureFiles).filter((f) => !f.endsWith('/')).length + KIT_MADE.length
+  && kitList.every((f) => (KIT_MADE.includes(f) ? !(f in fixtureFiles) : kitFiles[f] === fixtureFiles[f]))
+  && fs.readdirSync(exportPlace).join() === KIT_NAME;
+const exportTold = one('export-told', 'playbook') || '';
 // Actions (0.4.1): what the recording runner printed for each click, and what each should have been: osascript, with the
 // workspace folder and the command as its two arguments, and nothing else.
 const actionsSeen = one('actions');
@@ -445,11 +558,46 @@ const checklist = {
     && /<key>com\.apple\.security\.automation\.apple-events<\/key>\s*<true\/>/.test(entitlements)),
   'the File menu has New Workspace… just above Open Sample Workspace…': verdict(
     fileMenu?.includes('New Workspace…') && fileMenu.indexOf('Open Sample Workspace…') === fileMenu.indexOf('New Workspace…') + 1),
+  'the File menu has Export Team Playbook…, between two separators, below Open Sample Workspace…': verdict(
+    !!fileMenu && fileMenu.indexOf('Export Team Playbook…') === fileMenu.indexOf('Open Sample Workspace…') + 2
+    && fileMenu[fileMenu.indexOf('Export Team Playbook…') - 1] === '' && fileMenu[fileMenu.indexOf('Export Team Playbook…') + 1] === ''),
   'screenshots of the Help page, the welcome window and the File menu': verdict(
     ['session-help.png', 'welcome-welcome.png', 'release-welcome-window.png', 'file-menu.png'].every((f) => shotsTaken.includes(f))),
   'the app opens on Today, the first page in the sidebar': verdict(one('ready')?.page === 'today' && one('ready')?.firstNav === 'today'),
-  'the sidebar is Today, Meetings, Board, People, Agents, Library': verdict(
-    one('ready')?.nav?.join() === 'Today,Meetings,Board,People,Agents,Library'),
+  'the sidebar is Today, Meetings, Board, People, Agents, Playbook, Library': verdict(
+    one('ready')?.nav?.join() === 'Today,Meetings,Board,People,Agents,Playbook,Library'),
+  'Playbook in the sample: the page opens from the sidebar on the starter playbook the sample ships: version 1.0.0 of Sep 15, 2026, "Ready to export", the standing rules, the two skills and the guardrail with what it blocks, every card "Reviewed" at the sample\'s date, nothing it could not read, and nothing written': verdict(
+    fs.existsSync(path.join(DATA, 'playbook', 'rules.md')) && playbookSample?.link === 'Playbook' && playbookSample.hash === '#/playbook'
+    && shippedOk(playbookSample, 'sample-workspace', 'Sep 15, 2026')
+    && playbookSample.groups.flatMap((g) => g.cards).every((c) => c.badge === 'Reviewed')
+    && briefingChanged.length === 0 && shotsTaken.includes('briefing-playbook-sample.png')),
+  'Playbook in the starter: the same starter playbook, dated Oct 18, 2026, "Ready to export", nothing it could not read, and nothing written': verdict(
+    shippedOk(playbookStarter, 'starter-workspace', 'Oct 18, 2026') && starterChanged.length === 0 && shotsTaken.includes('starter-playbook.png')),
+  'Playbook on a copy of the sample with playbook/ taken out: the page opens from the sidebar and shows the empty state: the explanation, the link to Help, no card, no version, nothing to press, no error, and nothing written': verdict(
+    !fs.existsSync(path.join(wsNoPlaybook, 'playbook')) && noPlaybookChanged.length === 0 && playbookEmpty?.link === 'Playbook' && playbookEmpty.hash === '#/playbook'
+    && playbookEmpty.page === 'playbook' && playbookEmpty.current === 'playbook' && playbookEmpty.heading === 'Playbook'
+    && /^There is no playbook\/ folder in this workspace, so there is no team playbook to show\. A playbook is a folder of /.test(playbookEmpty.notice || '')
+    && playbookEmpty.noticeShown === true && playbookEmpty.helpLink === '#/help' && playbookEmpty.cards === 0 && playbookEmpty.groups.length === 0
+    && playbookEmpty.version === null && playbookEmpty.controls === 0 && playbookEmpty.marks === 0 && !playbookEmpty.error
+    && !playbookEmpty.wide && !playbookEmpty.bad && shotsTaken.includes('playbook-none-playbook-empty.png')),
+  'Playbook on a full playbook (the tests\' fixture in a copy of the sample) at 1440 px and at 1100 px wide: the version and its date, then Rules, Skills, Agents and Guardrails with their cards, each guardrail says what it blocks, "Review due" counts to the sample\'s date, nothing to press or type in, nothing overflows, nothing is cut off; a click opens one card\'s rules; and nothing is written': verdict(
+    [1440, 1100].every((w) => playbookFull.some((x) => Math.abs(x.width - w) <= 1 && playbookFullOk(x)))
+    && one('playbook-rules-open', 'playbook')?.opened.join() === 'Standing rules' && one('playbook-rules-open', 'playbook').layout.problemCount === 0
+    && playbookChanged.length === 0 && ['playbook-playbook.png', 'playbook-playbook-1100.png', 'playbook-playbook-rules-open.png'].every((f) => shotsTaken.includes(f))),
+  'Playbook on the full playbook says "Ready to export" under the version and above the cards, at 1440 px and at 1100 px, with the app\'s Export… link': verdict(
+    [1440, 1100].every((w) => playbookFull.some((x) => Math.abs(x.width - w) <= 1 && readyOk(x)))),
+  'Playbook on a playbook the check finds things in (a name from people.md, an email address, "Manager-only", a link), at 1440 px and at 1100 px: "Not ready to export" and the findings list, grouped by file, each with its line; the cards are still shown; nothing is cut off': verdict(
+    [1440, 1100].every((w) => playbookFindings.some((x) => Math.abs(x.width - w) <= 1 && findingsOk(x)))
+    && ['playbook-findings-playbook-findings.png', 'playbook-findings-playbook-findings-1100.png'].every((f) => shotsTaken.includes(f))),
+  'Export… on the full playbook (the probe build saves where it is told, in place of the save panel): asks to save team-playbook-1.2.0, writes that new folder with the playbook\'s files byte for byte and the five files the app writes, says where the kit is and what it holds, and leaves the workspace as it was': verdict(
+    one('export-panel', 'playbook') === KIT_NAME && one('export-outcome', 'playbook')?.startsWith('Exported(') && kitOk
+    && exportTold.startsWith('The team playbook kit is ready\n\n') && exportTold.includes(`${KIT_NAME}\n`)
+    && exportTold.endsWith('It holds 4 standing rules, 2 skills, 1 agent and 2 guardrails, with a README.md that says how to install it.')
+    && ev('export-warned', 'playbook').length === 0 && one('playbook-export-clicked', 'playbook')?.page === 'playbook' && playbookChanged.length === 0),
+  'Export… on the playbook with findings: says it is not ready and what the check found, shows no save panel, writes nothing where it would have saved, and leaves the workspace as it was': verdict(
+    one('export-outcome', 'playbook-findings') === 'NotReady(4)' && ev('export-panel', 'playbook-findings').length === 0 && ev('export-told', 'playbook-findings').length === 0
+    && (one('export-warned', 'playbook-findings') || '').startsWith('The playbook is not ready to export\n\nNothing was exported. The check found 4 things:')
+    && fs.readdirSync(findingsPlace).length === 0 && findingsChanged.length === 0),
   'People, one person\'s page and Agents at 1440 px and at 1100 px wide: drawn, nothing overflows, nothing cut off': verdict(
     ['people', 'person', 'agents'].every((n) => [1440, 1100].every((w) => ev('section-layout').some((x) => x.name === n && Math.abs(x.width - w) <= 1
       && x.rows > 0 && x.problemCount === 0
@@ -637,6 +785,12 @@ const report = {
     todayLayout: ev('today-layout'),
     todayOnTheSample: { ...briefing, layout: ev('today-layout', 'briefing'), workspaceChanged: briefingChanged, privateTextsLookedFor: privateTexts.length },
     todayOnTheStarter: { ...starter, workspaceChanged: starterChanged },
+    playbook: { inTheSample: playbookSample, inTheStarter: playbookStarter, withNoPlaybook: { ...playbookEmpty, workspaceChanged: noPlaybookChanged }, full: playbookFull, rulesOpen: one('playbook-rules-open', 'playbook'), workspaceChanged: playbookChanged },
+    playbookExport: {
+      findings: playbookFindings, findingsWorkspaceChanged: findingsChanged, kit: kitList, kitOk,
+      panel: one('export-panel', 'playbook'), told: exportTold, outcome: one('export-outcome', 'playbook'),
+      withFindings: { outcome: one('export-outcome', 'playbook-findings'), warned: one('export-warned', 'playbook-findings'), written: fs.readdirSync(findingsPlace) },
+    },
     sectionLayout: ev('section-layout'),
     peopleColumns: ev('people-columns'),
     correctionsMoved: one('corrections-moved'),

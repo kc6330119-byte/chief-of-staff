@@ -40,8 +40,8 @@ fn run(args: &[&str]) -> Ran {
 fn help_prints_the_options_and_exits_0() {
     let first = run(&["--help"]);
     assert_eq!((first.code, first.stderr.as_str()), (0, ""));
-    assert!(first.stdout.starts_with("Chief of Staff for Managers 0.4.3\n"), "{}", first.stdout);
-    for option in ["--check", "--file", "--json", "--hook", "--help, -h", "--version"] {
+    assert!(first.stdout.starts_with("Chief of Staff for Managers 0.5.0\n"), "{}", first.stdout);
+    for option in ["--check", "--file", "--playbook", "--json", "--hook", "--help, -h", "--version"] {
         assert!(first.stdout.contains(&format!("\n  {option}")), "{option}");
     }
     let short = run(&["-h"]);
@@ -52,7 +52,7 @@ fn help_prints_the_options_and_exits_0() {
 fn version_prints_the_name_and_version_and_exits_0() {
     for args in [&["--version"][..], &["-psn_0_4242", "--version"]] {
         let out = run(args);
-        assert_eq!((out.code, out.stdout.as_str(), out.stderr.as_str()), (0, "Chief of Staff for Managers 0.4.3\n", ""), "{args:?}");
+        assert_eq!((out.code, out.stdout.as_str(), out.stderr.as_str()), (0, "Chief of Staff for Managers 0.5.0\n", ""), "{args:?}");
     }
 }
 
@@ -78,4 +78,20 @@ fn the_check_still_runs_from_the_command_line() {
     let ws: PathBuf = [env!("CARGO_MANIFEST_DIR"), "..", "sample-workspace"].iter().collect();
     let out = run(&["--check", ws.to_str().unwrap()]);
     assert_eq!((out.code, out.stdout.as_str(), out.stderr.as_str()), (0, "Nothing could not be read\n", ""));
+}
+
+// 0.5.0: the team playbook's export check, on the sample and the starter as shipped, and on a folder with no playbook/.
+#[test]
+fn the_playbook_check_runs_from_the_command_line() {
+    for name in ["sample-workspace", "starter-workspace"] {
+        let ws: PathBuf = [env!("CARGO_MANIFEST_DIR"), "..", name].iter().collect();
+        let out = run(&["--check", ws.to_str().unwrap(), "--playbook"]);
+        assert_eq!((out.code, out.stdout.as_str(), out.stderr.as_str()), (0, "Ready to export\n", ""), "{name}");
+    }
+    let none: PathBuf = [env!("CARGO_MANIFEST_DIR"), "..", "test", "fixtures", "october-variants"].iter().collect();
+    let out = run(&["--check", none.to_str().unwrap(), "--playbook"]);
+    assert_eq!((out.code, out.stdout.as_str(), out.stderr.lines().count()), (2, "", 1), "{}", out.stderr);
+    let out = run(&["--playbook"]);
+    assert_eq!((out.code, out.stdout.as_str()), (2, ""));
+    assert!(out.stderr.starts_with("--playbook works only with --check\n\n"), "{}", out.stderr);
 }

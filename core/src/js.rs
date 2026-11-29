@@ -357,8 +357,17 @@ mod tests {
         std::fs::write(dir.join(".claude/agents/a.md"), "Purpose: p\n").unwrap();
         std::fs::write(dir.join("meeting-notes/2026-01-01_a.md"), "# T\n\n**Date:** Jan 1, 2026 | **Type:** 1:1\n\n## Action Items\n\n| # | Action Item | Owner | Status |\n|---|---|---|---|\n| 1 | Do _it_ (suggested) | A and B | Open |\n").unwrap();
         std::fs::write(dir.join("library/books.json"), "[]").unwrap();
+        std::fs::create_dir_all(dir.join("playbook/hooks")).unwrap();
+        std::fs::write(dir.join("playbook/rules.md"), "Purpose: p\nLast reviewed: 2026-01-01\n\n1. rule\n").unwrap();
+        std::fs::write(dir.join("playbook/hooks/a.sh"), "#!/bin/sh\n# Purpose: p\n# Blocks: b\n# Tool: Bash\n# Last reviewed: 2026-01-01\n").unwrap();
+        // The export check's patterns are made from people.md's names.
+        std::fs::write(dir.join("people.md"), "| Name | Role | Relationship | Also called |\n|---|---|---|---|\n| A. B (C) | r | me | A+ |\n").unwrap();
+        std::fs::write(dir.join("playbook/CHANGELOG.md"), "## 1.0.0 · 2026-01-01\n\n- First.\n").unwrap();
         let ws = crate::Workspace::new(&dir);
         crate::agents::load_agents(&ws, None).unwrap();
+        let playbook = crate::playbook::load_playbook(&ws, || Ok(None)).unwrap();
+        assert_eq!((&playbook["version"], playbook["cards"].as_array().unwrap().len(), playbook["warnings"].as_array().unwrap().len()), (&serde_json::json!("1.0.0"), 2, 0));
+        assert_eq!(playbook["exportCheck"], serde_json::json!({ "ready": true, "findings": [] }));
         crate::meetings::meetings_overview(&ws, true).unwrap();
         crate::library::library_view(&ws).unwrap();
         let _ = crate::markdown::render_markdown("x", false);

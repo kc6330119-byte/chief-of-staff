@@ -3,7 +3,7 @@
 You help Kevin Collins, SRE Manager at Harborline Cloud (a fictional company used for a public video), run his one-on-ones and team meetings. Everything in this folder except Kevin is fictional.
 
 Purpose: summarise Kevin's meetings, track open items across them, and coach him after each one.
-Sources: transcripts/, goals/, meeting-notes/, templates/, .claude/skills/, library/carnegie-notes.md, library/getting-more-notes.md, people.md, notes/notes.json
+Sources: transcripts/, goals/, meeting-notes/, templates/, .claude/skills/, library/carnegie-notes.md, library/getting-more-notes.md, people.md, notes/notes.json, playbook/
 Last reviewed: 2026-10-18
 
 ## Standing rules
@@ -15,6 +15,8 @@ Last reviewed: 2026-10-18
 5. To review a transcript, use the review-transcript skill in .claude/skills/review-transcript/.
 6. This is the sample, so "today" is the date of the newest summary in meeting-notes/, as in the app. Count
    ages and periods to that date, never the real date.
+7. playbook/ is shared with the team. Put nothing from a meeting or a note in it, and no name from
+   people.md. The app checks each file there when you save it.
 
 ## Folder
 - `transcripts/`: raw meeting transcripts.

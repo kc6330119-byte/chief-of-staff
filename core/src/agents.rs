@@ -24,9 +24,9 @@ pub fn display_name(name: &str) -> String {
     }
 }
 
-struct Frontmatter<'a> {
+pub(crate) struct Frontmatter<'a> {
     meta: Vec<(String, String)>,
-    body: &'a str,
+    pub(crate) body: &'a str,
 }
 
 impl Frontmatter<'_> {
@@ -35,7 +35,7 @@ impl Frontmatter<'_> {
     }
 }
 
-fn split_frontmatter(src: &str) -> Frontmatter<'_> {
+pub(crate) fn split_frontmatter(src: &str) -> Frontmatter<'_> {
     static FM: LazyLock<regex::Regex> = LazyLock::new(|| js::re(r"^---\r?\n([\s\S]*?)\r?\n---\r?\n?", ""));
     static KV: LazyLock<regex::Regex> = LazyLock::new(|| js::re(r"^([\w-]+):\s*(.*)$", ""));
     static QUOTES: LazyLock<regex::Regex> = LazyLock::new(|| js::re(r#"^["']|["']$"#, ""));
@@ -49,12 +49,14 @@ fn split_frontmatter(src: &str) -> Frontmatter<'_> {
     Frontmatter { meta, body: &src[m.get(0).unwrap().end()..] }
 }
 
-fn labelled_line(body: &str, label: &str) -> Option<String> {
-    let re = js::re(&format!(r"^\**{}:\**\s*(.+)$", regex::escape(label)), "im");
-    re.captures(body).map(|c| js::trim(&c[1]).to_string())
+/// A "Label: value" line's value, read from that line alone, on the first line that has the label: None when no line
+/// has it, and empty when the label has nothing after it. The next line is never taken as its value.
+pub(crate) fn label_value(text: &str, label: &str) -> Option<String> {
+    let re = js::re(&format!(r"^\**{}:\**[ \t]*(.*)$", regex::escape(label)), "i");
+    split_lines(text).iter().find_map(|l| re.captures(l).map(|c| js::trim(&c[1]).to_string()))
 }
 
-fn parse_reviewed(value: Option<&str>) -> Option<String> {
+pub(crate) fn parse_reviewed(value: Option<&str>) -> Option<String> {
     static ISO: LazyLock<regex::Regex> = LazyLock::new(|| js::re(r"^(\d{4})-(\d{2})-(\d{2})$", ""));
     static YEAR: LazyLock<regex::Regex> = LazyLock::new(|| js::re(r"\b\d{4}\b", ""));
     let value = value.filter(|v| !v.is_empty())?;
@@ -65,7 +67,7 @@ fn parse_reviewed(value: Option<&str>) -> Option<String> {
 
 // The numbered rules: top-level "1." items, with wrapped lines joined. The line or heading just before
 // the first item is kept as a caption ("When I give you a plan or a draft:").
-fn parse_rules(body: &str) -> (Option<String>, Vec<String>) {
+pub(crate) fn parse_rules(body: &str) -> (Option<String>, Vec<String>) {
     static ITEM: LazyLock<regex::Regex> = LazyLock::new(|| js::re(r"^(\d+)\.\s+(.*)$", ""));
     static WRAPPED: LazyLock<regex::Regex> = LazyLock::new(|| js::re(r"^\s{2,}\S", ""));
     static HASHES: LazyLock<regex::Regex> = LazyLock::new(|| js::re(r"^#+\s*", ""));
@@ -94,35 +96,38 @@ fn parse_rules(body: &str) -> (Option<String>, Vec<String>) {
     (caption, rules)
 }
 
-fn parse_instruction_file(ws: &Workspace, rel: &str, fallback_name: &str, as_of: &As) -> Result<Value, Error> {
+/// One card from a coach, agent or skill file in the workspace.
+fn parse_instruction_file(ws: &Workspace, rel: &str, fallback_name: &str, skill: bool, as_of: &As) -> Result<Value, Error> {
+    Ok(parse_instruction(rel, &ws.read_text(rel)?, fallback_name, skill, as_of))
+}
+
+/// One card from the text of a coach, agent or skill file. `skill` says the file is a SKILL.md, wherever it is kept:
+/// the Playbook page reads its skills and agents with this too, from text it has read itself.
+pub(crate) fn parse_instruction(rel: &str, src: &str, fallback_name: &str, skill: bool, as_of: &As) -> Value {
     let mut warnings = Vec::new();
     let mut warn = |message: String| warnings.push(Warning::new(rel, message));
-    let src = ws.read_text(rel)?;
-    let fm = split_frontmatter(&src);
+    let fm = split_frontmatter(src);
     let body = fm.body;
 
     let name = fm.get("name").filter(|n| !n.is_empty()).unwrap_or(fallback_name).to_string();
     if name.is_empty() { warn(format!("name {COULD_NOT_READ}")); }
     // A skill with no "Purpose:" line shows its description, which is what Claude reads to choose it.
-    let purpose = labelled_line(body, "Purpose").filter(|p| !p.is_empty())
-        .or_else(|| rel.starts_with(SKILLS_DIR).then(|| fm.get("description")).flatten().filter(|d| !d.is_empty()).map(str::to_string));
-    let sources = labelled_line(body, "Sources");
-    let reviewed_raw = labelled_line(body, "Last reviewed");
+    // A label with nothing after it has no value: it counts as missing, and the next line is never taken instead.
+    let labelled = |label: &str| label_value(body, label).filter(|v| !v.is_empty());
+    let purpose = labelled("Purpose")
+        .or_else(|| skill.then(|| fm.get("description")).flatten().filter(|d| !d.is_empty()).map(str::to_string));
+    let sources = labelled("Sources");
+    let reviewed_raw = labelled("Last reviewed");
     let last_reviewed = parse_reviewed(reviewed_raw.as_deref());
-    // A label followed only by spaces reads as an empty value, which counts as missing.
-    let present = |v: &Option<String>| v.as_deref().is_some_and(|s| !s.is_empty());
-    if !present(&purpose) { warn(format!("\"Purpose:\" line {COULD_NOT_READ}")); }
-    if !present(&sources) { warn(format!("\"Sources:\" line {COULD_NOT_READ}")); }
-    if last_reviewed.is_none() {
-        let raw = reviewed_raw.as_ref().filter(|r| !r.is_empty()).map(|r| format!(" (\"{r}\")")).unwrap_or_default();
-        warn(format!("\"Last reviewed:\" date {COULD_NOT_READ}{raw}"));
-    }
+    if purpose.is_none() { warn(format!("\"Purpose:\" line {COULD_NOT_READ}")); }
+    if sources.is_none() { warn(format!("\"Sources:\" line {COULD_NOT_READ}")); }
+    if last_reviewed.is_none() { warn(reviewed_warning(reviewed_raw.as_deref())); }
     let (caption, rules) = parse_rules(body);
     if rules.is_empty() { warn(format!("rules {COULD_NOT_READ}: no numbered list found")); }
 
-    let days_since = last_reviewed.as_deref().and_then(|d| days_between(d, &as_of.date)).map(|d| as_of.days(d));
+    let days_since = as_of.days_since(last_reviewed.as_deref());
     let tools = fm.get("tools").filter(|t| !t.is_empty());
-    Ok(json!({
+    json!({
         "file": rel,
         "name": if name.is_empty() { Value::Null } else { json!(display_name(&name)) },
         "id": if name.is_empty() { Value::Null } else { json!(name) },
@@ -137,32 +142,48 @@ fn parse_instruction_file(ws: &Workspace, rel: &str, fallback_name: &str, as_of:
         "rulesCaption": caption,
         "rulesHtml": rules.iter().map(|r| render_inline(r)).collect::<Vec<_>>(),
         "warnings": warnings,
-    }))
+    })
+}
+
+/// What a "Last reviewed:" date that could not be read is reported as, with the text as written when there is any.
+pub(crate) fn reviewed_warning(raw: Option<&str>) -> String {
+    let raw = raw.filter(|r| !r.is_empty()).map(|r| format!(" (\"{r}\")")).unwrap_or_default();
+    format!("\"Last reviewed:\" date {COULD_NOT_READ}{raw}")
 }
 
 /// The date review age counts to: today, or in the sample its as-of date, where a "Last reviewed" after it is 0 days.
-struct As {
-    date: String,
+pub(crate) struct As {
+    pub(crate) date: String,
     sample: bool,
 }
 
 impl As {
+    /// Counting to today, or in the sample to `sample_as_of` (meetings::sample_as_of).
+    pub(crate) fn new(ws: &Workspace, sample_as_of: Option<&str>) -> As {
+        match sample_as_of {
+            Some(d) => As { date: d.to_string(), sample: true },
+            None => As { date: ws.today(), sample: false },
+        }
+    }
+
     fn days(&self, d: i64) -> i64 {
         if self.sample { d.max(0) } else { d }
+    }
+
+    /// Days from a "Last reviewed" date to the as-of date; None when the date could not be read.
+    pub(crate) fn days_since(&self, last_reviewed: Option<&str>) -> Option<i64> {
+        last_reviewed.and_then(|d| days_between(d, &self.date)).map(|d| self.days(d))
     }
 }
 
 /// The cards, with review age counted to today, or in the sample to `sample_as_of` (meetings::sample_as_of).
 pub fn load_agents(ws: &Workspace, sample_as_of: Option<&str>) -> Result<Value, Error> {
-    let as_of = match sample_as_of {
-        Some(d) => As { date: d.to_string(), sample: true },
-        None => As { date: ws.today(), sample: false },
-    };
+    let as_of = As::new(ws, sample_as_of);
     let mut warnings: Vec<Value> = Vec::new();
     let mut cards = Vec::new();
 
     if ws.exists("CLAUDE.md")? {
-        let mut card = parse_instruction_file(ws, "CLAUDE.md", "Coach", &as_of)?;
+        let mut card = parse_instruction_file(ws, "CLAUDE.md", "Coach", false, &as_of)?;
         card["name"] = json!("Coach");
         card["role"] = json!("coach");
         cards.push(card);
@@ -172,7 +193,7 @@ pub fn load_agents(ws: &Workspace, sample_as_of: Option<&str>) -> Result<Value, 
 
     let files = ws.list_dir(AGENTS_DIR, ".md")?;
     for f in files.iter().flatten() {
-        let mut card = parse_instruction_file(ws, &format!("{AGENTS_DIR}/{f}"), f.strip_suffix(".md").unwrap_or(f), &as_of)?;
+        let mut card = parse_instruction_file(ws, &format!("{AGENTS_DIR}/{f}"), f.strip_suffix(".md").unwrap_or(f), false, &as_of)?;
         card["role"] = json!("agent");
         cards.push(card);
     }
@@ -182,7 +203,7 @@ pub fn load_agents(ws: &Workspace, sample_as_of: Option<&str>) -> Result<Value, 
     for dir in &skills {
         let rel = format!("{SKILLS_DIR}/{dir}/SKILL.md");
         if !ws.exists(&rel)? { continue; }
-        let mut card = parse_instruction_file(ws, &rel, dir, &as_of)?;
+        let mut card = parse_instruction_file(ws, &rel, dir, true, &as_of)?;
         card["role"] = json!("skill");
         card["command"] = card["id"].as_str().map_or(Value::Null, |id| json!(format!("/{id}")));
         cards.push(card);
@@ -228,6 +249,32 @@ mod tests {
     use super::*;
 
     // The wider summary reader (0.3.1) is not used here: "Last reviewed" reads what it read before.
+    #[test]
+    fn a_label_with_nothing_after_it_never_takes_the_next_line() {
+        let text = "Purpose:\nBlocks:   \n**Last reviewed:** 2026-11-01\npurpose: second";
+        assert_eq!(label_value(text, "Purpose").as_deref(), Some(""));
+        assert_eq!(label_value(text, "Blocks").as_deref(), Some(""));
+        assert_eq!(label_value(text, "Last reviewed").as_deref(), Some("2026-11-01"));
+        assert_eq!(label_value(text, "Sources"), None);
+        assert_eq!(label_value("Not the Purpose: x", "Purpose"), None);
+        assert_eq!(label_value("**Purpose**: bold, colon outside\r\nSources:\tafter a tab", "Sources").as_deref(), Some("after a tab"));
+    }
+
+    // On Agents as on Playbook (0.5.0 step 2): before, "Purpose:" with nothing after it showed the next line as the purpose.
+    #[test]
+    fn a_card_with_an_empty_label_says_could_not_read() {
+        let as_of = As { date: "2026-11-28".into(), sample: false };
+        let src = "---\nname: risk-radar\n---\nPurpose:\nSources: `meeting-notes/`\nLast reviewed:\n\n1. One rule.\n";
+        let card = parse_instruction(".claude/agents/risk-radar.md", src, "risk-radar", false, &as_of);
+        assert_eq!((&card["purposeHtml"], &card["lastReviewed"], &card["lastReviewedText"]), (&Value::Null, &Value::Null, &Value::Null));
+        assert_eq!(card["sourcesHtml"], "<code>meeting-notes/</code>");
+        let messages: Vec<&str> = card["warnings"].as_array().unwrap().iter().map(|w| w["message"].as_str().unwrap()).collect();
+        assert_eq!(messages, ["\"Purpose:\" line could not read", "\"Last reviewed:\" date could not read"]);
+        // "Sources:" with nothing after it does not take the "Last reviewed" line.
+        let card = parse_instruction("x.md", "Purpose: p\nSources:\nLast reviewed: 2026-11-01\n\n1. One.\n", "x", false, &as_of);
+        assert_eq!((&card["sources"], &card["sourcesHtml"], card["lastReviewed"].as_str()), (&Value::Null, &Value::Null, Some("2026-11-01")));
+    }
+
     #[test]
     fn last_reviewed_reads_what_it_read_before() {
         assert_eq!(parse_reviewed(Some("2026-08-13")).as_deref(), Some("2026-08-13"));

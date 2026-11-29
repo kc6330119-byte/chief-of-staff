@@ -9,6 +9,9 @@
 //   agent:<name>  run  claude "Use the <name> agent", only if <name> is [a-z0-9-]+ and .claude/agents/<name>.md is there
 //   open-folder   show the workspace in Finder
 //
+// One more address is caught here and handed on: action:export-playbook, "Export…" on the Playbook page (0.5.0). It
+// starts nothing outside the app and is not one of the actions above: export.rs runs the export check and writes the kit.
+//
 // Claude Code starts in a new Terminal window, through osascript. The folder and the command are the script's two
 // arguments, never part of its text. If osascript fails, or the person says no to macOS's question, Terminal is opened
 // in the folder and the command is put on the clipboard instead. The app never installs anything.
@@ -188,12 +191,19 @@ fn launch(action: &Action, folder: &Path, sys: &dyn System) {
     }
 }
 
+/// The address of "Export…" on the Playbook page, exactly. Anything else that starts the same way is no action at all.
+pub const EXPORT_PLAYBOOK: &str = "action:export-playbook";
+
 /// One action at a time, however many times a link is clicked.
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
 /// A click on an action: link in the main window. It runs in the open workspace, if one is open and the action is one
 /// of the list; anything else does nothing.
 pub fn requested(app: &AppHandle, url: &Url) {
+    if url.as_str() == EXPORT_PLAYBOOK {
+        crate::export::start(app);
+        return;
+    }
     let folder = app.state::<State>().core.read().unwrap().as_ref().map(|c| c.workspace().root().to_path_buf());
     match folder.as_deref().and_then(|f| Action::parse(url.as_str(), f)) {
         Some(action) => start(app, action, folder.unwrap()),
@@ -421,6 +431,11 @@ mod tests {
             "action:agent:Blind-spot-check", "action:agent:blind_spot_check", "action:agent:blind-spot-check.md", "action:agent:../agents/risk-radar",
             "action:agent:risk-radar/", "action:agent:risk%2Dradar", "action:agent:no-such-agent", "action:agent:risk-radar;ls",
             "action:agent:risk-radar agent", "action:agents:risk-radar", "action:agent:agent:risk-radar"] {
+            assert_eq!(Action::parse(address, &ws), None, "{address:?}");
+        }
+        // The export's address is handed to export.rs, and is none of the actions that start something outside the app.
+        assert_eq!(EXPORT_PLAYBOOK, "action:export-playbook");
+        for address in [EXPORT_PLAYBOOK, "action:export-playbook?skip-check=1", "action:export-playbook/force", "action:export"] {
             assert_eq!(Action::parse(address, &ws), None, "{address:?}");
         }
     }

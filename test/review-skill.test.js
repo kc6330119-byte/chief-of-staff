@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
-import { claudeAsInStep1, LAST_STEP, PLACEHOLDER_RULE, SAMPLE_DATE_RULE, SHA_STEP1, SKILL, STANDING_RULES } from './helpers/coach.js';
+import { claudeAsInStep1, LAST_STEP, PLACEHOLDER_RULE, playbookRule, SAMPLE_DATE_RULE, SHA_STEP1, SKILL, STANDING_RULES } from './helpers/coach.js';
 import { openPage } from './helpers/page.js';
 import { SITE_DIR, snapshot, startSite } from './helpers/site.js';
 
@@ -223,11 +223,14 @@ describe('the review-transcript skill in both workspaces', () => {
       const own = name === 'starter' ? 'their' : 'his';
       assert.deepEqual(heads, ['Standing rules', 'Folder', ...setup, 'Notes between meetings', `When ${manager} asks for one of ${own} agents`, `When ${manager} asks for the weekly brief`]);
       // 0.4.3: the sample has a sixth rule, that "today" is its newest summary's date; the starter does not.
-      const rules = name === 'sample' ? STANDING_RULES.replace(/\n\n$/, `\n${SAMPLE_DATE_RULE}\n`) : STANDING_RULES;
+      // 0.5.0: both end with the playbook's rule, the sample's seventh and the starter's sixth.
+      const rules = name === 'sample' ? STANDING_RULES.replace(/\n\n$/, `\n${SAMPLE_DATE_RULE}${playbookRule(7)}\n`) : STANDING_RULES.replace(/\n\n$/, `\n${playbookRule(6)}\n`);
       assert.ok(claude.includes(`\nLast reviewed: 2026-10-18\n\n${rules}## Folder\n`));
       assert.equal(claude.includes(SAMPLE_DATE_RULE), name === 'sample');
       assert.equal(/newest summary|real date/.test(claude), name === 'sample');
       assert.match(claude, /^Sources: transcripts\/, goals\/, meeting-notes\/, templates\/, \.claude\/skills\/, library\//m);
+      // 0.5.0: Sources ends with playbook/.
+      assert.match(claude, /^Sources: .*, people\.md, notes\/notes\.json, playbook\/$/m);
       for (const gone of ['Never change or reuse an ID', 'Name the saved summary', 'Flip Cards']) assert.equal(claude.includes(gone), false, gone);
     });
   }

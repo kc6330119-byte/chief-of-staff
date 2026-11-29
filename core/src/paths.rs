@@ -5,6 +5,28 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::Error;
 
+/// What a path in the data root is, when no link is followed to find out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Missing,
+    File,
+    Dir,
+    /// A symbolic link, or something reached only through one.
+    Link,
+    /// Neither a file, a folder nor a link: a pipe or a socket, say.
+    Other,
+}
+
+/// A file read without following a link.
+#[derive(Debug, PartialEq)]
+pub enum Plain {
+    Bytes(Vec<u8>),
+    /// Larger than the limit given; nothing was read.
+    TooLarge,
+    /// Not a regular file, or reached through a link; nothing was read.
+    Not(Kind),
+}
+
 #[derive(Debug, Clone)]
 pub struct Workspace {
     root: PathBuf,
@@ -58,6 +80,59 @@ impl Workspace {
         Ok(String::from_utf8_lossy(&fs::read(self.resolve(rel)?)?).into_owned())
     }
 
+    /// What is at `rel`, without following a link: a link at `rel`, or at any folder between the data root and it, is
+    /// `Kind::Link`. Folders above the data root are not looked at.
+    pub fn kind(&self, rel: &str) -> Result<Kind, Error> {
+        if rel.contains('\0') { return Err(Error::Path("Invalid path".into())); }
+        let abs = normalize(&self.root.join(rel));
+        let Ok(inside) = abs.strip_prefix(&self.root) else { return Err(Error::Path(format!("Refused: {rel} is outside the data root"))) };
+        let parts: Vec<_> = inside.components().collect();
+        let mut at = self.root.clone();
+        let mut kind = Kind::Dir;
+        for (i, part) in parts.iter().enumerate() {
+            at.push(part);
+            let file_type = match fs::symlink_metadata(&at) {
+                Ok(meta) => meta.file_type(),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Kind::Missing),
+                Err(e) => return Err(e.into()),
+            };
+            kind = if file_type.is_symlink() { Kind::Link } else if file_type.is_dir() { Kind::Dir } else if file_type.is_file() { Kind::File } else { Kind::Other };
+            if kind == Kind::Link { return Ok(Kind::Link); }
+            // Nothing is inside a file.
+            if kind != Kind::Dir && i + 1 < parts.len() { return Ok(Kind::Missing); }
+        }
+        Ok(kind)
+    }
+
+    /// The names in a folder with what each is, sorted, and no link followed: a link is listed as `Kind::Link` and never
+    /// opened. Empty when `rel` is not a folder, or is reached through a link.
+    pub fn entries(&self, rel: &str) -> Result<Vec<(String, Kind)>, Error> {
+        if self.kind(rel)? != Kind::Dir { return Ok(Vec::new()); }
+        let mut out = Vec::new();
+        for entry in fs::read_dir(normalize(&self.root.join(rel)))? {
+            let entry = entry?;
+            // The entry's own type: read_dir does not follow a link to say what it is.
+            let file_type = entry.file_type()?;
+            let kind = if file_type.is_symlink() { Kind::Link } else if file_type.is_dir() { Kind::Dir } else if file_type.is_file() { Kind::File } else { Kind::Other };
+            out.push((entry.file_name().to_string_lossy().into_owned(), kind));
+        }
+        out.sort_by(|a, b| crate::js::cmp_utf16(&a.0, &b.0));
+        Ok(out)
+    }
+
+    /// A regular file's bytes, read only when no link is on the way to it and it is no larger than `max` bytes.
+    pub fn read_plain(&self, rel: &str, max: u64) -> Result<Plain, Error> {
+        use io::Read;
+        match self.kind(rel)? {
+            Kind::File => {}
+            other => return Ok(Plain::Not(other)),
+        }
+        let file = fs::File::open(normalize(&self.root.join(rel)))?;
+        let mut bytes = Vec::new();
+        file.take(max + 1).read_to_end(&mut bytes)?;
+        Ok(if bytes.len() as u64 > max { Plain::TooLarge } else { Plain::Bytes(bytes) })
+    }
+
     /// Sorted names in a folder that end with `ext`, or `None` if the folder is missing.
     pub fn list_dir(&self, rel: &str, ext: &str) -> Result<Option<Vec<String>>, Error> {
         let abs = self.resolve(rel)?;
@@ -102,5 +177,48 @@ mod tests {
         assert!(ws.resolve("/etc/passwd").is_err());
         assert!(ws.resolve("a/../../x").is_err());
         assert_eq!(ws.resolve("a/../b.md").unwrap(), PathBuf::from("/tmp/ws/b.md"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_is_named_and_never_followed() {
+        use std::os::unix::fs::symlink;
+        let dir = std::env::temp_dir().join(format!("mc-core-kind-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let root = dir.join("ws");
+        fs::create_dir_all(root.join("a/b")).unwrap();
+        fs::write(root.join("a/b/file.md"), "inside").unwrap();
+        fs::write(root.join("people.md"), "people").unwrap();
+        fs::write(dir.join("outside.md"), "outside").unwrap();
+        symlink(root.join("people.md"), root.join("a/to-file.md")).unwrap();
+        symlink(root.join("a/b"), root.join("a/to-folder")).unwrap();
+        symlink(dir.join("outside.md"), root.join("a/to-outside.md")).unwrap();
+        symlink(root.join("nowhere"), root.join("a/dangling")).unwrap();
+        let ws = Workspace::new(&root);
+        for (rel, kind) in [("", Kind::Dir), ("a", Kind::Dir), ("a/b", Kind::Dir), ("a/b/file.md", Kind::File), ("a/none", Kind::Missing),
+            ("a/b/file.md/inside", Kind::Missing), ("a/none/deeper", Kind::Missing), ("a/to-file.md", Kind::Link), ("a/to-folder", Kind::Link),
+            ("a/to-outside.md", Kind::Link), ("a/dangling", Kind::Link), ("a/to-folder/file.md", Kind::Link), ("a/b/../to-folder/file.md", Kind::Link)] {
+            assert_eq!(ws.kind(rel).unwrap(), kind, "{rel}");
+        }
+        assert!(ws.kind("../outside.md").is_err());
+        assert_eq!(ws.entries("a").unwrap(), [("b".to_string(), Kind::Dir), ("dangling".into(), Kind::Link), ("to-file.md".into(), Kind::Link),
+            ("to-folder".into(), Kind::Link), ("to-outside.md".into(), Kind::Link)]);
+        // A folder reached through a link has no entries, and a file reached through one is not read.
+        assert_eq!(ws.entries("a/to-folder").unwrap(), []);
+        assert_eq!(ws.entries("a/b/file.md").unwrap(), []);
+        assert_eq!(ws.read_plain("a/b/file.md", 100).unwrap(), Plain::Bytes(b"inside".to_vec()));
+        assert_eq!(ws.read_plain("a/b/file.md", 6).unwrap(), Plain::Bytes(b"inside".to_vec()));
+        assert_eq!(ws.read_plain("a/b/file.md", 5).unwrap(), Plain::TooLarge);
+        for rel in ["a/to-file.md", "a/to-outside.md", "a/to-folder/file.md", "a/dangling"] {
+            assert_eq!(ws.read_plain(rel, 100).unwrap(), Plain::Not(Kind::Link), "{rel}");
+        }
+        assert_eq!(ws.read_plain("a/b", 100).unwrap(), Plain::Not(Kind::Dir));
+        assert_eq!(ws.read_plain("a/none", 100).unwrap(), Plain::Not(Kind::Missing));
+        // The data root itself may be reached through a link (as /tmp is on a Mac): only what is inside it is looked at.
+        symlink(&root, dir.join("ws-link")).unwrap();
+        let through = Workspace::new(dir.join("ws-link"));
+        assert_eq!(through.kind("a/b/file.md").unwrap(), Kind::File);
+        assert_eq!(through.kind("a/to-file.md").unwrap(), Kind::Link);
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

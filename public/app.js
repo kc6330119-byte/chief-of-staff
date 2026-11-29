@@ -2441,12 +2441,29 @@ function claudeButton(c) {
   return action ? `<p class="agent-run"><a class="btn btn-small claude-action" href="action:${action}">${label}</a></p>` : '';
 }
 
+// The parts a card on Agents and a card on Playbook share: a labelled field, the "Last reviewed" line, the review
+// mark, and the rules, closed behind "Rules (N)".
+const cardField = (label, html) => `<dt>${label}</dt><dd>${html ?? COULD_NOT_READ}</dd>`;
+const reviewedHtml = (c) => (c.lastReviewed
+  ? `${fmtDate(c.lastReviewed)} <span class="muted">· ${c.daysSince === 0 ? 'today' : c.daysSince === 1 ? '1 day ago' : `${c.daysSince} days ago`}</span>`
+  : null);
+const reviewBadge = (c) => (!c.lastReviewed
+  ? '<span class="badge badge-unknown">Review date unknown</span>'
+  : c.reviewDue ? '<span class="badge badge-due">Review due</span>' : '<span class="badge badge-ok">Reviewed</span>');
+const rulesDisclosure = (c) => (c.rulesHtml.length ? `
+                <details class="agent-rules">
+                  <summary>Rules (${c.rulesHtml.length})</summary>
+                  ${c.rulesCaption ? `<p class="muted rules-caption">${esc(c.rulesCaption)}</p>` : ''}
+                  <ol class="rules">${c.rulesHtml.map((r) => `<li>${r}</li>`).join('')}</ol>
+                </details>` : `<h4>Rules</h4>
+              <p>${COULD_NOT_READ}</p>`);
+
 // Two sections: the agents and the coach, read-only, and "Rules learned", the corrections log, where a correction is
 // added. #/corrections, the old Corrections page, opens this page at "Rules learned". A log that can't be read is an
 // error in its own section; the agents are still shown.
 async function renderAgents() {
   const [data, rules] = await Promise.all([api('/api/agents'), api('/api/corrections').catch((err) => ({ error: err.message }))]);
-  const field = (label, html) => `<dt>${label}</dt><dd>${html ?? COULD_NOT_READ}</dd>`;
+  const field = cardField;
   const agentCount = data.cards.filter((c) => c.role === 'agent').length;
   const folderNote = !data.agentsFolderFound
     ? `<div class="notice">There is no <code>${esc(data.agentsFolder)}/</code> folder in the data folder, so only the coach is shown.</div>`
@@ -2471,12 +2488,8 @@ async function renderAgents() {
       ${folderNote}
       <div class="agent-grid">
         ${data.cards.map((c) => {
-          const reviewed = c.lastReviewed
-            ? `${fmtDate(c.lastReviewed)} <span class="muted">· ${c.daysSince === 0 ? 'today' : c.daysSince === 1 ? '1 day ago' : `${c.daysSince} days ago`}</span>`
-            : null;
-          const badge = !c.lastReviewed
-            ? '<span class="badge badge-unknown">Review date unknown</span>'
-            : c.reviewDue ? '<span class="badge badge-due">Review due</span>' : '<span class="badge badge-ok">Reviewed</span>';
+          const reviewed = reviewedHtml(c);
+          const badge = reviewBadge(c);
           return `
             <article class="agent-card ${c.reviewDue ? 'is-due' : ''}">
               <header class="agent-head">
@@ -2494,13 +2507,7 @@ async function renderAgents() {
                 ${c.tools ? field('Tools', esc(c.tools)) : ''}
               </dl>
               ${claudeButton(c)}
-              ${c.rulesHtml.length ? `
-                <details class="agent-rules">
-                  <summary>Rules (${c.rulesHtml.length})</summary>
-                  ${c.rulesCaption ? `<p class="muted rules-caption">${esc(c.rulesCaption)}</p>` : ''}
-                  <ol class="rules">${c.rulesHtml.map((r) => `<li>${r}</li>`).join('')}</ol>
-                </details>` : `<h4>Rules</h4>
-              <p>${COULD_NOT_READ}</p>`}
+              ${rulesDisclosure(c)}
             </article>`;
         }).join('')}
       </div>
@@ -2634,6 +2641,113 @@ function wireRulesLearned(view) {
   draw();
 }
 
+// ---------- Playbook ----------
+
+// The team playbook (0.5.0): what the core reads from playbook/. The version and its date, what the export check says,
+// then the cards in four groups. The page only shows, and nothing under playbook/ is written. Its one control is
+// "Export…", in the app only: the app runs the check again and writes a kit outside the workspace when it finds nothing.
+const PLAYBOOK_GROUPS = [
+  ['rules', 'Rules', (f) => `The standing rules, from <code>${f}/rules.md</code>.`],
+  ['skills', 'Skills', (f) => `From <code>${f}/skills/</code>, one folder each.`],
+  ['agents', 'Agents', (f) => `From <code>${f}/agents/</code>, one file each.`],
+  ['guardrails', 'Guardrails', (f) => `From <code>${f}/hooks/</code>. Each card says what it blocks, and before which tool.`],
+];
+
+// The version line: the newest entry of the changelog, or why there is none.
+function playbookVersion(data) {
+  if (!data.changelogFound) return `<span class="muted">No version yet: there is no <code>${esc(data.changelog)}</code>.</span>`;
+  if (!data.version) return `<strong>Version</strong> ${COULD_NOT_READ} <span class="muted">· from <code>${esc(data.changelog)}</code></span>`;
+  return `<strong>Version ${esc(data.version)}</strong> <span class="muted">· ${data.date ? fmtDate(data.date) : `date ${COULD_NOT_READ}`}</span>`;
+}
+
+// What the export check says: "Ready to export", or what it found, grouped by file in the order the core gives. In the
+// app, "Export…" is a link the window catches (action:export-playbook); the app runs the check itself before it writes
+// anything, so the link is there in both cases and exports nothing while there are findings.
+function playbookExport(check) {
+  const button = state.config?.actions
+    ? '\n      <p class="export-run"><a class="btn btn-small" id="playbook-export-button" href="action:export-playbook">Export…</a></p>' : '';
+  if (check.ready) return `
+    <div class="playbook-export is-ready" id="playbook-export">
+      <p><strong>Ready to export.</strong> <span class="muted">The check found nothing that has to stay in this workspace.</span></p>${button}
+    </div>`;
+  const files = [];
+  for (const f of check.findings) {
+    let group = files.find((g) => g.file === f.file);
+    if (!group) files.push(group = { file: f.file, findings: [] });
+    group.findings.push(f);
+  }
+  const n = check.findings.length;
+  return `
+    <div class="playbook-export is-blocked" id="playbook-export">
+      <p><strong>Not ready to export.</strong> The check found ${n} thing${n === 1 ? '' : 's'} in ${files.length} file${files.length === 1 ? '' : 's'}. Nothing is exported until they are gone.</p>
+      <ul class="export-files">${files.map((g) => `
+        <li class="export-file"><code>${esc(g.file)}</code>
+          <ul>${g.findings.map((f) => `<li class="export-finding">${f.line ? `line ${f.line}: ` : ''}${esc(f.found)}</li>`).join('')}</ul>
+        </li>`).join('')}
+      </ul>${button}
+    </div>`;
+}
+
+function playbookCard(c) {
+  const fields = [cardField('Purpose', c.purposeHtml)];
+  // A guardrail says what it blocks and the tool it runs before; a skill or an agent says what it may read, as on Agents.
+  if (c.group === 'guardrails') fields.push(cardField('Blocks', c.blocksHtml), cardField('Tool', c.tool ? esc(c.tool) : null));
+  if (c.group === 'skills' || c.group === 'agents') fields.push(cardField('Sources it may read', c.sourcesHtml));
+  fields.push(cardField('Last reviewed', reviewedHtml(c)));
+  if (c.tools) fields.push(cardField('Tools', esc(c.tools)));
+  return `
+            <article class="agent-card playbook-card ${c.reviewDue ? 'is-due' : ''}" data-group="${esc(c.group)}">
+              <header class="agent-head">
+                <div>
+                  <h3 class="agent-name">${c.name ? esc(c.name) : COULD_NOT_READ}</h3>
+                  <p class="agent-file"><code>${esc(c.file)}</code></p>
+                </div>
+                ${reviewBadge(c)}
+              </header>
+              <dl class="agent-fields">
+                ${fields.join('\n                ')}
+              </dl>
+              ${c.group === 'guardrails' ? '' : rulesDisclosure(c)}
+            </article>`;
+}
+
+async function renderPlaybook() {
+  const data = await api('/api/playbook');
+  const head = (sub) => `
+    <div class="page-head">
+      <div>
+        <h1>Playbook</h1>
+        <p class="muted page-sub">${sub}</p>
+      </div>
+    </div>`;
+  // No playbook/ folder is not an error: a short explanation, and where to read more.
+  if (!data.found) {
+    app.innerHTML = `${head('The rules, skills, agents and guardrails a team shares.')}
+    <div class="notice" id="playbook-missing">
+      <p>There is no <code>${esc(data.folder)}/</code> folder in this workspace, so there is no team playbook to show.</p>
+      <p>A playbook is a folder of standing rules, skills, agents and guardrails that a team keeps in one place, with a changelog that gives it a version. <a href="#/help">Help</a> says what goes in it.</p>
+    </div>`;
+    return;
+  }
+  const groups = PLAYBOOK_GROUPS.map(([key, title, from]) => {
+    const cards = data.cards.filter((c) => c.group === key);
+    return `
+    <section class="page-section playbook-group" id="playbook-${key}" aria-labelledby="playbook-${key}-h">
+      <div class="section-head">
+        <div>
+          <h2 id="playbook-${key}-h">${title}</h2>
+          <p class="muted">${from(esc(data.folder))}</p>
+        </div>
+      </div>
+      ${cards.length ? `<div class="agent-grid">${cards.map(playbookCard).join('')}
+      </div>` : '<p class="muted playbook-none">None in this playbook.</p>'}
+    </section>`;
+  });
+  app.innerHTML = `${head(`The rules, skills, agents and guardrails a team shares. Read-only, from <code>${esc(data.folder)}/</code>. “Review due” after ${data.reviewAfterDays} days.`)}
+    <p class="playbook-version" id="playbook-version">${playbookVersion(data)}</p>${playbookExport(data.exportCheck)}
+    ${warningsPanel(data.warnings)}${groups.join('')}`;
+}
+
 // ---------- Help ----------
 
 // help.md, drawn by the core as a summary is. It reads nothing from the workspace and writes nothing.
@@ -2650,6 +2764,7 @@ const pages = {
   board: renderBoard,
   people: (arg) => (arg ? renderPerson(arg) : renderPeople()),
   agents: renderAgents,
+  playbook: renderPlaybook,
   library: (arg) => (arg?.startsWith('notes/') ? renderNotes(arg.slice(6)) : renderLibrary()),
   help: renderHelp,
 };

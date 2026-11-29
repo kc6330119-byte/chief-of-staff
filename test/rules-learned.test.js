@@ -1,6 +1,7 @@
 // Step 7: Corrections moves into Agents, as its second section, "Rules learned". What is stored and written is
 // unchanged, and so are the element ids the tests and check:app look up. The sidebar is Today, Meetings, Board,
-// People, Agents, Library; the old address #/corrections opens Agents at that section.
+// People, Agents, Library (and, since 0.5.0, Playbook after Agents); the old address #/corrections opens Agents at
+// that section.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -26,7 +27,7 @@ describe('the sidebar and the welcome window', () => {
   before(async () => { site = await startSite(); });
   after(async () => { await site?.stop(); });
 
-  test('the sidebar is Today, Meetings, Board, People, Agents, Library; Corrections is not in it', async () => {
+  test('the sidebar is Today, Meetings, Board, People, Agents, Playbook, Library; Corrections is not in it', async () => {
     const [shell] = await site.api.pageShell();
     const links = [...shell.text.matchAll(/<a href="(#\/[\w-]+)" data-page="([\w-]+)">[^]*?<span class="nav-label">([^<]+)<\/span>/g)];
     assert.deepEqual(links.map((m) => [m[1], m[2], m[3]]), [
@@ -35,6 +36,7 @@ describe('the sidebar and the welcome window', () => {
       ['#/board', 'board', 'Board'],
       ['#/people', 'people', 'People'],
       ['#/agents', 'agents', 'Agents'],
+      ['#/playbook', 'playbook', 'Playbook'],
       ['#/library', 'library', 'Library'],
     ]);
     assert.doesNotMatch(shell.text, /#\/corrections|>Corrections</);
@@ -43,7 +45,7 @@ describe('the sidebar and the welcome window', () => {
   test('the welcome window names the pages as they are now', () => {
     const html = fs.readFileSync(path.join(SITE_DIR, 'public', 'welcome.html'), 'utf8');
     const first = html.match(/<div class="welcome-text" id="first-launch">\s*<p>([^]*?)<\/p>/)[1];
-    assert.match(first, /Today, Meetings, Board, People, Agents and Library/);
+    assert.match(first, /on seven pages: Today, Meetings, Board, People, Agents, Playbook and Library/);
     assert.doesNotMatch(first, /corrections/i);
     // Still two sentences, as check:app counts them.
     assert.equal([...html.matchAll(/<p>/g)].length >= 2, true);

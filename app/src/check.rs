@@ -5,16 +5,22 @@
 //
 // Exit codes: 0 when nothing could not be read, 1 when something could not be read, 2 when the folder or file can't be
 // opened or isn't a workspace (with one line on stderr).
+//
+// `--check <workspace folder> --playbook [--json]` (0.5.0 step 3) is the team playbook's export check in its place, for
+// the whole of playbook/: "Ready to export", or each thing the check found, as the Playbook page lists them. Exit
+// codes: 0 when it is ready, 1 when the check found something, 2 when the folder can't be opened or has no playbook/.
+// It reads and writes as little as the other: playbook/ and people.md are read, and nothing is written.
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use chief_of_staff_core::playbook::{Checked, Finding};
 use chief_of_staff_core::{group_warnings, meetings, Core, Error, Policy, Warning, Workspace};
 use serde_json::json;
 
 use crate::workspace::looks_like_workspace;
 use crate::ORIGIN;
 
-pub const USAGE: &str = "usage: chief-of-staff --check <workspace folder> [--file meeting-notes/<name>.md] [--json]";
+pub const USAGE: &str = "usage: chief-of-staff --check <workspace folder> [--file meeting-notes/<name>.md | --playbook] [--json]";
 const MEETINGS_DIR: &str = "meeting-notes/";
 
 #[derive(Debug, PartialEq, Clone)]
@@ -22,6 +28,8 @@ pub struct Args {
     pub folder: PathBuf,
     pub file: Option<File>,
     pub json: bool,
+    /// The team playbook's export check, in place of the summaries' check.
+    pub playbook: bool,
 }
 
 /// The summary --file names.
@@ -40,7 +48,7 @@ pub fn parse(args: &[OsString]) -> Option<Result<Args, String>> {
 }
 
 fn parse_check(args: &[OsString]) -> Result<Args, String> {
-    let (mut folder, mut file, mut json) = (None, None, false);
+    let (mut folder, mut file, mut json, mut playbook) = (None, None, false, false);
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         match arg.to_str() {
@@ -56,10 +64,13 @@ fn parse_check(args: &[OsString]) -> Result<Args, String> {
                 file = Some(File::Name(name.to_string()));
             }
             Some("--json") if !json => json = true,
+            Some("--playbook") if !playbook => playbook = true,
             _ => return Err(USAGE.to_string()),
         }
     }
-    Ok(Args { folder: folder.ok_or(USAGE)?, file, json })
+    // --file names a summary, and the playbook's check is of the whole playbook.
+    if playbook && file.is_some() { return Err("--file and --playbook don't go together: --playbook checks the whole of playbook/".to_string()); }
+    Ok(Args { folder: folder.ok_or(USAGE)?, file, json, playbook })
 }
 
 /// What the check prints and the code it exits with.
@@ -80,6 +91,7 @@ pub fn run(args: Result<Args, String>) -> Outcome {
         Ok(a) => a,
         Err(line) => return cannot(line),
     };
+    if args.playbook { return run_playbook(&args); }
     let warnings = match could_not_read(&args.folder, args.file.as_ref()) {
         Ok(w) => w,
         Err(line) => return cannot(line),
@@ -98,6 +110,49 @@ pub fn run(args: Result<Args, String>) -> Outcome {
         out
     };
     Outcome { code: if warnings.is_empty() { 0 } else { 1 }, stdout, stderr: String::new() }
+}
+
+/// Runs the playbook's export check: reads only.
+fn run_playbook(args: &Args) -> Outcome {
+    let found = match playbook_check(&args.folder) {
+        Ok(checked) => checked.findings,
+        Err(line) => return cannot(line),
+    };
+    let stdout = if args.json {
+        // As the Playbook page's answer gives it, under "exportCheck".
+        serde_json::to_string_pretty(&json!({ "ready": found.is_empty(), "findings": found })).unwrap() + "\n"
+    } else if found.is_empty() {
+        "Ready to export\n".to_string()
+    } else {
+        let n = found.len();
+        let mut out = format!("Not ready to export: the check found {n} thing{}\n", if n == 1 { "" } else { "s" });
+        for f in &found { out += &finding_line(f); out.push('\n'); }
+        out
+    };
+    Outcome { code: if found.is_empty() { 0 } else { 1 }, stdout, stderr: String::new() }
+}
+
+/// A finding as the check prints it: the file, the line when it is in the file's text, and what was found.
+pub fn finding_line(f: &Finding) -> String {
+    match f.line {
+        Some(line) => format!("{}: line {line}: {}", f.file, f.found),
+        None => format!("{}: {}", f.file, f.found),
+    }
+}
+
+/// The export check on the playbook/ of the folder at `folder`: what it found, none when the playbook is ready to
+/// export, and the files an export would carry. Err holds the line for stderr when the folder can't be opened or has
+/// no playbook/.
+pub fn playbook_check(folder: &Path) -> Result<Checked, String> {
+    let shown = folder.display().to_string();
+    let folder = std::path::absolute(folder).map_err(|e| format!("{shown}: the folder can't be opened: {e}"))?;
+    if let Err(e) = std::fs::read_dir(&folder) { return Err(format!("{shown}: the folder can't be opened: {e}")); }
+    let core = Core::new(Workspace::new(&folder), Policy::app_scheme(ORIGIN), |_| {});
+    match core.playbook_check() {
+        Ok(Some(checked)) => Ok(checked),
+        Ok(None) => Err(format!("{shown}: there is no playbook/ folder in it")),
+        Err(e) => Err(format!("{shown}: {}", describe(&e))),
+    }
 }
 
 /// The warnings as the check prints them, one "<file>: <message>" each, grouped by kind, most first.
@@ -189,7 +244,7 @@ mod tests {
 
     #[test]
     fn the_arguments_are_read_in_any_order() {
-        let want = Args { folder: "/ws".into(), file: Some(File::Name("2026-10-01_x.md".into())), json: true };
+        let want = Args { folder: "/ws".into(), file: Some(File::Name("2026-10-01_x.md".into())), json: true, playbook: false };
         for list in [
             ["--check", "/ws", "--file", "meeting-notes/2026-10-01_x.md", "--json"],
             ["--json", "--check", "/ws", "--file", "meeting-notes/2026-10-01_x.md"],
@@ -197,7 +252,10 @@ mod tests {
         ] {
             assert_eq!(parse(&args(&list)), Some(Ok(want.clone())), "{list:?}");
         }
-        assert_eq!(parse(&args(&["--check", "rel/ws"])), Some(Ok(Args { folder: "rel/ws".into(), file: None, json: false })));
+        assert_eq!(parse(&args(&["--check", "rel/ws"])), Some(Ok(Args { folder: "rel/ws".into(), file: None, json: false, playbook: false })));
+        for list in [["--check", "/ws", "--playbook", "--json"], ["--playbook", "--json", "--check", "/ws"], ["--json", "--check", "/ws", "--playbook"]] {
+            assert_eq!(parse(&args(&list)), Some(Ok(Args { folder: "/ws".into(), file: None, json: true, playbook: true })), "{list:?}");
+        }
     }
 
     #[test]
@@ -213,6 +271,9 @@ mod tests {
             &["--check", "/ws", "--check", "/other"],
             &["--check", "/ws", "extra"],
             &["--check", "/ws", "--verbose"],
+            &["--check", "/ws", "--playbook", "--playbook"],
+            &["--check", "/ws", "--playbook", "--file", "meeting-notes/x.md"],
+            &["--check", "/ws", "--file", "meeting-notes/x.md", "--playbook", "--json"],
         ] {
             assert!(matches!(parse(&args(list)), Some(Err(_))), "{list:?}");
             let out = check(list);
@@ -231,6 +292,97 @@ mod tests {
             assert_eq!(out.code, 0);
             assert_eq!(serde_json::from_str::<serde_json::Value>(&out.stdout).unwrap(), json!({ "total": 0, "groups": [] }));
         }
+    }
+
+    fn copy(from: &Path, to: &Path) {
+        fs::create_dir_all(to).unwrap();
+        for entry in fs::read_dir(from).unwrap() {
+            let p = entry.unwrap().path();
+            let t = to.join(p.file_name().unwrap());
+            if p.is_dir() { copy(&p, &t); } else { fs::copy(&p, &t).unwrap(); }
+        }
+    }
+
+    fn snapshot(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+        let mut out = Vec::new();
+        for entry in fs::read_dir(dir).unwrap() {
+            let p = entry.unwrap().path();
+            if p.is_dir() { out.extend(snapshot(&p)); } else { out.push((p.clone(), fs::read(&p).unwrap())); }
+        }
+        out.sort();
+        out
+    }
+
+    // 0.5.0 step 3: --playbook, the team playbook's export check for the whole of playbook/.
+    #[test]
+    fn playbook_the_sample_and_the_starter_are_ready_to_export_as_shipped() {
+        for ws in [repo("sample-workspace"), repo("starter-workspace")] {
+            let out = check(&["--check", &ws, "--playbook"]);
+            assert_eq!((out.code, out.stdout.as_str(), out.stderr.as_str()), (0, "Ready to export\n", ""), "{ws}");
+            let out = check(&["--check", &ws, "--json", "--playbook"]);
+            assert_eq!((out.code, out.stderr.as_str()), (0, ""));
+            assert_eq!(serde_json::from_str::<serde_json::Value>(&out.stdout).unwrap(), json!({ "ready": true, "findings": [] }));
+        }
+    }
+
+    #[test]
+    fn playbook_findings_exit_1_with_the_file_the_line_and_what_was_found_and_nothing_is_written() {
+        let dir = scratch("playbook-findings");
+        copy(Path::new(&repo("sample-workspace")), &dir);
+        let rules = dir.join("playbook/rules.md");
+        fs::write(&rules, fs::read_to_string(&rules).unwrap() + "4. Ask Dana before a release.\n5. Or write to release-team@example.com.\n").unwrap();
+        fs::remove_file(dir.join("playbook/CHANGELOG.md")).unwrap();
+        let before = snapshot(&dir);
+        let ws = dir.to_string_lossy().into_owned();
+        let out = check(&["--check", &ws, "--playbook"]);
+        assert_eq!((out.code, out.stderr.as_str()), (1, ""));
+        assert_eq!(out.stdout, "Not ready to export: the check found 3 things\n\
+            playbook/CHANGELOG.md: not found, so the playbook has no version\n\
+            playbook/rules.md: line 10: the name \"Dana\", from people.md\n\
+            playbook/rules.md: line 11: an email address: release-team@example.com\n");
+        let out = check(&["--check", &ws, "--playbook", "--json"]);
+        assert_eq!((out.code, out.stderr.as_str()), (1, ""));
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&out.stdout).unwrap(), json!({ "ready": false, "findings": [
+            { "file": "playbook/CHANGELOG.md", "found": "not found, so the playbook has no version" },
+            { "file": "playbook/rules.md", "found": "the name \"Dana\", from people.md", "line": 10 },
+            { "file": "playbook/rules.md", "found": "an email address: release-team@example.com", "line": 11 },
+        ] }));
+        // One thing: no "s".
+        fs::write(&rules, fs::read_to_string(repo("sample-workspace") + "/playbook/rules.md").unwrap()).unwrap();
+        assert_eq!(check(&["--check", &ws, "--playbook"]).stdout, "Not ready to export: the check found 1 thing\nplaybook/CHANGELOG.md: not found, so the playbook has no version\n");
+        fs::write(&rules, fs::read_to_string(&rules).unwrap() + "4. Ask Dana before a release.\n5. Or write to release-team@example.com.\n").unwrap();
+        // Plain --check is as it was: it reports the summaries, and says nothing of the playbook.
+        let plain = check(&["--check", &ws]);
+        assert_eq!((plain.code, plain.stdout.as_str(), plain.stderr.as_str()), (0, "Nothing could not be read\n", ""));
+        assert_eq!(snapshot(&dir), before);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn playbook_a_folder_that_cannot_be_opened_or_has_no_playbook_exits_2() {
+        let dir = scratch("playbook-none");
+        copy(Path::new(&repo("starter-workspace")), &dir.join("ws"));
+        fs::remove_dir_all(dir.join("ws/playbook")).unwrap();
+        // A file named playbook is not a playbook.
+        copy(&dir.join("ws"), &dir.join("file"));
+        fs::write(dir.join("file/playbook"), "not a folder").unwrap();
+        fs::write(dir.join("a-file"), "x").unwrap();
+        for folder in ["ws", "file", "missing", "a-file"] {
+            let path = dir.join(folder).to_string_lossy().into_owned();
+            for list in [vec!["--check", path.as_str(), "--playbook"], vec!["--check", path.as_str(), "--playbook", "--json"]] {
+                let out = check(&list);
+                assert_eq!((out.code, out.stdout.as_str(), out.stderr.lines().count()), (2, "", 1), "{folder}: {}", out.stderr);
+            }
+        }
+        let ws = dir.join("ws").to_string_lossy().into_owned();
+        assert_eq!(check(&["--check", &ws, "--playbook"]).stderr, format!("{ws}: there is no playbook/ folder in it\n"));
+        // A folder with a playbook/ and nothing else of a workspace is checked: the check is of the playbook.
+        fs::create_dir_all(dir.join("only/playbook")).unwrap();
+        fs::write(dir.join("only/playbook/CHANGELOG.md"), "## 1.0.0 · 2026-11-01\n").unwrap();
+        let only = dir.join("only").to_string_lossy().into_owned();
+        assert_eq!(check(&["--check", &only, "--playbook"]).stdout, "Ready to export\n");
+        assert_eq!(check(&["--check", &only]).code, 2, "and plain --check still wants a workspace");
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     fn broken_workspace(name: &str) -> PathBuf {
@@ -264,7 +416,7 @@ mod tests {
     fn file_takes_an_absolute_path_in_the_workspace_meeting_notes() {
         let ws = repo("sample-workspace");
         let file = format!("{ws}/meeting-notes/2026-09-15_kevin-sam_1on1.md");
-        assert_eq!(parse(&args(&["--check", &ws, "--file", &file])), Some(Ok(Args { folder: ws.clone().into(), file: Some(File::Path(file.clone().into())), json: false })));
+        assert_eq!(parse(&args(&["--check", &ws, "--file", &file])), Some(Ok(Args { folder: ws.clone().into(), file: Some(File::Path(file.clone().into())), json: false, playbook: false })));
         let by_name = check(&["--check", &ws, "--file", "meeting-notes/2026-09-15_kevin-sam_1on1.md"]);
         let by_path = check(&["--check", &ws, "--file", &file]);
         assert_eq!((by_path.code, by_path.stdout.as_str(), by_path.stderr.as_str()), (0, "Nothing could not be read\n", ""));

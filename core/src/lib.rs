@@ -14,6 +14,7 @@ pub mod board;
 pub mod briefing;
 pub mod corrections;
 pub mod js;
+pub mod kit;
 pub mod ledger;
 pub mod library;
 pub mod markdown;
@@ -22,6 +23,7 @@ pub mod notes;
 pub mod paths;
 pub mod people;
 pub mod people_page;
+pub mod playbook;
 pub mod store;
 pub mod today;
 
@@ -264,7 +266,7 @@ enum Route {
     Config, Today, TodayAct(String, String), Meetings, Meeting,
     Board, AddCard, EditCard(String), MoveCard(String), AcceptCard(String), DeleteCard(String),
     Library, Notes, AddBook, EditBook(String),
-    Corrections, AddCorrection, Agents, People, Person(String), PersonAct(String, String, String),
+    Corrections, AddCorrection, Agents, Playbook, People, Person(String), PersonAct(String, String, String),
     AddNote, EditNote(String), DeleteNote(String), Help,
 }
 
@@ -298,6 +300,7 @@ fn match_route(method: &str, path: &str) -> Result<Route, bool> {
         ("GET", (path == "/api/corrections").then_some(Route::Corrections)),
         ("POST", (path == "/api/corrections").then_some(Route::AddCorrection)),
         ("GET", (path == "/api/agents").then_some(Route::Agents)),
+        ("GET", (path == "/api/playbook").then_some(Route::Playbook)),
         ("GET", (path == "/api/people").then_some(Route::People)),
         ("GET", person),
         ("POST", person_act),
@@ -346,6 +349,20 @@ impl Core {
     pub fn could_not_read(&self) -> Result<Vec<Warning>, Error> {
         let _one_at_a_time = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         meetings::could_not_read(&self.ws, self.demo())
+    }
+
+    /// The kit an export would write, or what the export check found (0.5.0). Read-only: the app writes the kit, and
+    /// the test server never asks for one.
+    pub fn playbook_kit(&self) -> Result<Result<kit::Kit, Vec<playbook::Finding>>, Error> {
+        let _one_at_a_time = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        playbook::kit(&self.ws)
+    }
+
+    /// The export check on the whole playbook, for the app's check mode and its hook (0.5.0 step 3): what it found and
+    /// the files an export would carry. None when the workspace has no playbook/ folder. Read-only.
+    pub fn playbook_check(&self) -> Result<Option<playbook::Checked>, Error> {
+        let _one_at_a_time = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        playbook::check(&self.ws)
     }
 
     fn log_warnings(&self, warnings: &Value) {
@@ -468,6 +485,13 @@ impl Core {
             Route::AddCorrection => corrections::add_correction(ws, body)?,
             Route::Agents => {
                 let view = agents::load_agents(ws, meetings::sample_as_of(ws, self.demo())?.as_deref())?;
+                self.log_warnings(&view["warnings"]);
+                view
+            }
+            // Read-only, and only from playbook/, but for people.md, whose names the export check looks for. The sample's
+            // date is worked out only when there is a playbook to date.
+            Route::Playbook => {
+                let view = playbook::load_playbook(ws, || meetings::sample_as_of(ws, self.demo()))?;
                 self.log_warnings(&view["warnings"]);
                 view
             }

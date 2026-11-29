@@ -27,6 +27,19 @@ export const SAMPLE_DATE_RULE = `6. This is the sample, so "today" is the date o
    ages and periods to that date, never the real date.
 `;
 
+// 0.5.0: the playbook's Standing rule, the last one in each workspace (the sample's seventh, the starter's sixth), and
+// playbook/ at the end of the Sources line.
+export const playbookRule = (n) => `${n}. playbook/ is shared with the team. Put nothing from a meeting or a note in it, and no name from
+   people.md. The app checks each file there when you save it.
+`;
+export const PLAYBOOK_SOURCE = ', playbook/';
+// 0.5.0, in the starter's "Setting up this workspace": a step for the playbook's dates, after step 3; the two steps
+// after it moved down one.
+export const SETUP_PLAYBOOK_STEP = `4. In playbook/, set each "Last reviewed:" date and the date of the newest entry in
+   playbook/CHANGELOG.md to today's date, written YYYY-MM-DD. Change nothing else there:
+   leave its wording as it is, and put no name in it.
+`;
+
 // Step 3 of the starter's "Setting up this workspace", before 0.4.0 step 3 added the skill to it, and as it is now
 // (0.4.2 added setting "Last reviewed").
 export const SETUP_STEP3_BEFORE = `3. In this file and in every agent in .claude/agents/, replace "the manager" with the
@@ -54,12 +67,19 @@ export function skillSections(dir) {
   return skill.slice(skill.search(/^## /m));
 }
 
-// Step 1's CLAUDE.md: without the Standing rules (and the sample's sixth) and the skills folder in Sources, reviewed on 2026-10-14, and with
-// the skill's sections, less the two lines step 2 added, back before "Notes between meetings"; and in the starter,
-// setup step 3 as it was before step 3 of 0.4.0.
+// Step 1's CLAUDE.md: without the Standing rules (the sample's sixth and 0.5.0's playbook rule with them), the skills
+// folder and playbook/ in Sources, reviewed on 2026-10-14, and with the skill's sections, less the two lines step 2
+// added, back before "Notes between meetings"; and in the starter, setup step 3 as it was before step 3 of 0.4.0 and
+// no step for the playbook.
 export function claudeAsInStep1(dir) {
   const moved = skillSections(dir).replace(LAST_STEP, '').replace(PLACEHOLDER_RULE, '');
   return read(dir, 'CLAUDE.md')
+    .replace(playbookRule(7), '')
+    .replace(playbookRule(6), '')
+    .replace(`notes/notes.json${PLAYBOOK_SOURCE}\n`, 'notes/notes.json\n')
+    .replace(SETUP_PLAYBOOK_STEP, '')
+    .replace('\n5. Offer to start a goals file', '\n4. Offer to start a goals file')
+    .replace('\n6. List every file you changed', '\n5. List every file you changed')
     .replace(SAMPLE_DATE_RULE, '')
     .replace(STANDING_RULES, '')
     .replace('templates/, .claude/skills/, library/', 'templates/, library/')

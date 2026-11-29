@@ -4,6 +4,7 @@
 mod actions;
 mod check;
 mod cli;
+mod export;
 mod hook;
 mod settings;
 mod workspace;
@@ -50,6 +51,7 @@ fn main() {
             "choose-workspace" => workspace::choose_from_menu(app.clone()),
             "new-workspace" => workspace::new_from_menu(app.clone()),
             "open-sample" => workspace::open_sample_from_menu(app.clone()),
+            "export-playbook" => export::start(app),
             "reload" => {
                 if let Some(window) = app.get_webview_window(WINDOW) { let _ = window.reload(); }
             }
@@ -92,6 +94,9 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         .item(&MenuItemBuilder::with_id("choose-workspace", "Choose Workspace…").accelerator("CmdOrCtrl+O").build(app)?)
         .item(&MenuItemBuilder::with_id("new-workspace", "New Workspace…").build(app)?)
         .item(&MenuItemBuilder::with_id("open-sample", "Open Sample Workspace…").build(app)?)
+        .separator()
+        // The check runs first; a kit is written only when it finds nothing (export.rs).
+        .item(&MenuItemBuilder::with_id("export-playbook", "Export Team Playbook…").build(app)?)
         .separator().close_window()
         .build()?;
     // Cut, copy and paste in the forms need these items on macOS.

@@ -10,11 +10,11 @@ A Rust core reads and writes the files and answers every request. The interface 
 JavaScript inside a native macOS window (the system's own WebKit, through Tauri). There is no server, no
 browser and no network port.
 
-Version 0.4.3, built from Mission Control Native 0.1.1.
+Version 0.5.0, built from Mission Control Native 0.1.1.
 
 ## Download
 
-Download `Chief-of-Staff-for-Managers-0.4.3-universal.dmg` from [the latest release][latest]. It runs on
+Download `Chief-of-Staff-for-Managers-0.5.0-universal.dmg` from [the latest release][latest]. It runs on
 macOS 13 or later, on Apple silicon and Intel Macs.
 
 1. Open the `.dmg`. A window shows the app and a shortcut to Applications.
@@ -51,11 +51,12 @@ a workspace before it opens it.
 
 1. Choose File ▸ New Workspace…, or click **New Workspace…** on the welcome window, and name the folder. The
    app makes it and opens it. It holds the coach, the five agents, the review-transcript skill, the hook that
-   checks each summary, the summary template, the placeholder book notes, an empty corrections log and a
-   `people.md` with one row for you, and nothing from the sample.
+   checks each summary, the summary template, the placeholder book notes, an empty corrections log, a starter
+   team playbook in `playbook/` and a `people.md` with one row for you, and nothing from the sample.
 2. In Terminal, go to the new folder, start `claude` and type `Set up my workspace`. The coach asks for your
-   name, role, company and the people you meet with, then writes `people.md` and puts your name and company
-   in the coach, the agents, the skill and the template. In one line, with the new folder's path:
+   name, role, company and the people you meet with, then writes `people.md`, puts your name and company
+   in the coach, the agents, the skill and the template, and sets the playbook's dates to today. In one line,
+   with the new folder's path:
 
    ```sh
    cd "<folder>" && claude "Set up my workspace"
@@ -68,7 +69,7 @@ in the app's Help.
 
 ## The pages
 
-The sidebar holds six pages. The app opens on Today. Below them, **Help** opens the Help page: getting
+The sidebar holds seven pages. The app opens on Today. Below them, **Help** opens the Help page: getting
 started, everyday use, an FAQ and troubleshooting. `help.md` in this repository is the same text.
 
 - **Today**: a briefing, counted to the as-of date (today, or the sample's newest meeting). Five tiles: Due
@@ -102,6 +103,13 @@ started, everyday use, an FAQ and troubleshooting. `help.md` in this repository 
   (marked "Skill", with its command, such as `/review-transcript`), read-only, with a "Review due" mark
   after 30 days. The rules on each card are collapsed until you open them: click "Rules (N)", or use the
   keyboard. Each card opens on its own, and all are closed again when the page loads. Below them, "Rules learned": the corrections log, where you add a correction.
+- **Playbook**: the team playbook, read-only, from a `playbook/` folder in the workspace: the version and date
+  of the newest entry in `playbook/CHANGELOG.md` (`## <version> · <date>`), then one card each for
+  `playbook/rules.md`, each skill in `playbook/skills/`, each agent in `playbook/agents/` and each guardrail in
+  `playbook/hooks/` (a `.sh` script whose header comment lines give its Purpose, what it Blocks, the Tool it
+  applies to and its Last reviewed date), with the Agents page's "Review due" mark. Today's review-due count
+  stays the agents' own. A link in `playbook/` is never read or followed. A workspace with no `playbook/` shows
+  a short notice. Claude Code does not use the folder by itself. See "The team playbook" below.
 - **Library**: your books, your ratings and your own notes. The sample contains no text from any book, and
   the Library shows only what is in your own notes files.
 
@@ -146,9 +154,10 @@ and signed in.
 ### The check on each summary
 
 The workspace's `.claude/settings.json` holds a hook that Claude Code runs after each Edit or Write. It runs
-`.claude/hooks/check-summary.sh`, which passes over any file outside `meeting-notes/`, and for a summary runs
-`chief-of-staff --hook` from the app in /Applications or ~/Applications: the same check as Meetings, on that
-one summary. What it could not read goes back to Claude, which fixes the summary. The script and the app
+`.claude/hooks/check-summary.sh`, which passes over any file outside `meeting-notes/` and `playbook/`, and for
+a summary runs `chief-of-staff --hook` from the app in /Applications or ~/Applications: the same check as
+Meetings, on that one summary. A save in `playbook/` gets the team playbook's export check instead (0.5.0 or
+later): see "The team playbook" below. What it could not read goes back to Claude, which fixes the summary. The script and the app
 only read; they write, change and delete nothing. If the app isn't installed, or is older than 0.4.0, the
 script doesn't start it and the summary is saved unchecked.
 
@@ -165,7 +174,63 @@ steps can stay or go: both work, but the skill is the one kept up to date.
 From Terminal, `"/Applications/Chief of Staff for Managers.app/Contents/MacOS/chief-of-staff" --check <folder>`
 runs the same check on a whole workspace without opening a window (`--file meeting-notes/<name>.md` for one
 summary). It prints "Nothing could not be read", or the count and one line for each, and exits 0, 1 when
-something could not be read, or 2 when the folder can't be read as a workspace.
+something could not be read, or 2 when the folder can't be read as a workspace. With `--playbook` it runs the
+team playbook's export check instead.
+
+### The team playbook
+
+`playbook/` holds what a team wants every assistant to follow: standing rules (`rules.md`), skills
+(`skills/<name>/SKILL.md`), agents (`agents/<name>.md`), guardrails (`hooks/<name>.sh`) and a changelog whose
+newest entry gives the version. The Playbook page shows it, read-only.
+
+The sample and a new workspace come with a starter playbook, version 1.0.0, that names no person and no
+company:
+
+- `rules.md`: three standing rules. Never put a customer's name, email address or account number in anything
+  you write, use the ticket number; say what you changed and what you left alone; ask before deleting or
+  overwriting anything you did not create in this session.
+- `skills/handover-note/`: a shift handover note. What is finished, what is in flight with its next step, what
+  is waiting on someone, by role.
+- `skills/incident-summary/`: a post-incident summary. Timeline, impact, cause, what was changed, open
+  questions. Roles, never names.
+- `hooks/block-destructive.sh`: a guardrail on the Bash tool, in plain `sh`. It blocks `rm -rf` on `/` or a
+  home folder, `git push --force`, `git reset --hard`, and `DROP DATABASE` or `DROP TABLE`. It matches the text
+  of a command and follows no variable, alias or script, so it stops a slip, not someone set on getting past
+  it; a command that only mentions one of these is blocked too. It does nothing in the workspace itself, only
+  in a project the kit is installed in.
+- `CHANGELOG.md`: one entry, 1.0.0.
+
+**The export.** Under the version, the Playbook page says "Ready to export" or lists what the export check
+found, grouped by file. **File > Export Team Playbook…**, or **Export…** on the page, runs the check and, only
+if it finds nothing, writes a kit to a new folder outside the workspace, `team-playbook-<version>`: the
+playbook's files byte for byte, a Claude Code plugin manifest, the guardrails as hooks, and a README with both
+ways to install it. The check finds anything that could not be read, a link, a file that is not text, a
+missing version, a name from `people.md`, a path under a home folder, an email address and the words
+"Manager-only". It can't be skipped.
+
+**The check, from Terminal and on each save.**
+`"/Applications/Chief of Staff for Managers.app/Contents/MacOS/chief-of-staff" --check <folder> --playbook`
+runs the export check on the whole playbook without opening a window. It prints "Ready to export", or the
+count and one line for each finding (the file, the line and what was found), and exits 0, 1 when it found
+something, or 2 when the folder can't be opened or has no `playbook/`. `--json` gives the same as JSON. The
+workspace's hook runs the same check each time Claude Code saves a file in `playbook/`: what it finds in that
+file goes back to Claude to fix, and with nothing found the app tells Claude the file is ready to export. The
+coach's `CLAUDE.md` has a standing rule to match: `playbook/` is shared with the team, so nothing from a
+meeting or a note goes in it, and no name from `people.md`. The check on each save needs the app at 0.5.0 or
+later.
+
+**Installing a kit.** The kit's own README has the steps. In brief, in the project that is to use it:
+
+- Route 1, as a plugin: `claude plugin marketplace add "<the kit's folder>" --scope project`, then
+  `claude plugin install team-playbook@team-playbook-kit --scope project`. Skills and agents are then prefixed
+  `team-playbook:`. The install writes the kit folder's path into the project's `.claude/settings.json`, so
+  for a project shared in a repository, use Route 2, or keep the kit in a git repository and give that address
+  in place of the folder's path.
+- Route 2, by copying: the skills, agents and scripts go into the project's `.claude/` folder, and the
+  entries in the kit's `settings-hooks.json` into its `.claude/settings.json`.
+
+Either way, `rules.md` is copied into the project as `team-rules.md` and linked from its `CLAUDE.md` with one
+line, `@team-rules.md`. Use one route, not both.
 
 ### Prompts to try
 
@@ -389,7 +454,9 @@ inside it. That rule has not been run again.
 
 It reads `meeting-notes/*.md`, `people.md`, `CLAUDE.md`, `.claude/agents/*.md`, `.claude/skills/*/SKILL.md`,
 `library/books.json` and the
-notes files it lists, `corrections/corrections.json`, `actions/ledger.json` and `notes/notes.json`.
+notes files it lists, `corrections/corrections.json`, `actions/ledger.json` and `notes/notes.json`, and, for the
+Playbook page, `playbook/rules.md`, `playbook/skills/*/SKILL.md`, `playbook/agents/*.md`, `playbook/hooks/*.sh`
+and `playbook/CHANGELOG.md`, and for its export check the other files in each skill's folder.
 
 It writes only four files in the workspace:
 
@@ -400,8 +467,10 @@ It writes only four files in the workspace:
 - `library/books.json`
 - `corrections/corrections.json`
 
-It never writes a summary, `people.md`, `CLAUDE.md`, an agent or a skill, and `--check` and `--hook` write
-nothing at all. Each save goes to a temporary file that is
+It never writes a summary, `people.md`, `CLAUDE.md`, an agent, a skill or anything in `playbook/`, and
+`--check` and `--hook` write nothing at all. An export of the team playbook writes one new folder outside the
+workspace, where you choose, and only when you ask for it: it never replaces a file or folder, and it refuses
+a place inside the workspace. Each save goes to a temporary file that is
 then renamed over the old one, and fields the app doesn't use are kept as they were. If one of these files
 can't be read, the app says so and refuses to save it rather than overwrite it.
 

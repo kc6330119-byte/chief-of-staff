@@ -718,18 +718,21 @@ describe('the sample', () => {
     assert.match(folders, /^- `notes\/notes\.json`: /m);
     assert.ok(claude.includes(`\n${COACH}\n`), 'the section, word for word');
     assert.equal(claude.split('\n## ').filter((s) => s.startsWith('Notes between meetings')).length, 1, 'the section once');
-    assert.match(claude, /^Sources: .*, notes\/notes\.json$/m);
+    // 0.5.0: playbook/ comes after it.
+    assert.match(claude, /^Sources: .*, notes\/notes\.json, playbook\/$/m);
   });
 
   // 0.4.0 step 2: the coach's rules are its five Standing rules; the review steps are the review-transcript skill's.
   // 0.4.3: the sample has a sixth, that "today" is the date of its newest summary.
+  // 0.5.0: and a seventh, that playbook/ is shared with the team.
   test('the Agents page reads the coach\'s Standing rules and the skill\'s review steps, nothing it could not read', async () => {
     const site = await startSite();
     try {
       const { cards } = await site.api.agents();
       const coach = cards.find((c) => c.role === 'coach');
       assert.equal(coach.rulesCaption, 'Standing rules');
-      assert.equal(coach.rulesHtml.length, 6);
+      assert.equal(coach.rulesHtml.length, 7);
+      assert.equal(coach.rulesHtml.at(-1), 'playbook/ is shared with the team. Put nothing from a meeting or a note in it, and no name from people.md. The app checks each file there when you save it.');
       const skill = cards.find((c) => c.role === 'skill');
       assert.equal(skill.rulesCaption, 'When Kevin asks you to review a transcript');
       assert.equal(skill.rulesHtml.length, 9);

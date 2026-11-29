@@ -1,5 +1,5 @@
 // The command line (0.4.1), read before anything of Tauri starts: --help and --version, the check (check.rs) and the
-// hook (hook.rs). An option the app doesn't know prints the help and exits 2; it never opens the window. macOS may pass
+// hook (hook.rs). 0.5.0 adds --playbook to the check. An option the app doesn't know prints the help and exits 2; it never opens the window. macOS may pass
 // -psn_<number> to an app it opens, which is passed over.
 use std::ffi::OsString;
 
@@ -20,8 +20,13 @@ With no options, the app opens its window. With these, it prints its answer and 
                               can't be opened or isn't a workspace. Writes nothing.
   --file meeting-notes/<name>.md
                               With --check: only that summary.
+  --playbook                  With --check: the team playbook's export check in its place, for the whole of
+                              playbook/. Prints \"Ready to export\", or each thing the check found. Exits 0 when it
+                              is ready, 1 when the check found something, 2 when the folder can't be opened or has
+                              no playbook/. Writes nothing.
   --json                      With --check: the report as JSON.
-  --hook                      For Claude Code's hook in a workspace: check the summary named in the JSON on stdin.
+  --hook                      For Claude Code's hook in a workspace: check the summary, or the file under playbook/,
+                              named in the JSON on stdin.
   --help, -h                  Print this help.
   --version                   Print the version.
 ", version())
@@ -36,7 +41,7 @@ pub fn decide(args: &[OsString]) -> Option<Outcome> {
         match text.as_str() {
             // Their values are not options, even one that starts with "-".
             "--check" | "--file" => { rest.next(); }
-            "--json" | "--hook" | "--help" | "-h" | "--version" => {}
+            "--json" | "--playbook" | "--hook" | "--help" | "-h" | "--version" => {}
             t if t.starts_with("-psn_") => continue,
             t if t.starts_with('-') => { unknown.get_or_insert(text.clone()); }
             _ => continue,
@@ -50,8 +55,8 @@ pub fn decide(args: &[OsString]) -> Option<Outcome> {
     if let Some(option) = unknown { return exit(2, String::new(), format!("Unknown option: {option}\n\n{}", help())); }
     if hook::wanted(args) { return Some(hook::run_stdin(args)); }
     if let Some(parsed) = check::parse(args) { return Some(check::run(parsed)); }
-    // --file and --json mean nothing without --check.
-    if let Some(option) = ["--file", "--json"].into_iter().find(|f| has(f)) {
+    // --file, --json and --playbook mean nothing without --check.
+    if let Some(option) = ["--file", "--json", "--playbook"].into_iter().find(|f| has(f)) {
         return exit(2, String::new(), format!("{option} works only with --check\n\n{}", help()));
     }
     None
@@ -73,8 +78,8 @@ mod tests {
             assert_eq!(out.stdout, help(), "{list:?}");
         }
         let text = help();
-        assert!(text.starts_with("Chief of Staff for Managers 0.4.3\n\n"), "{text}");
-        for option in ["--check", "--file", "--json", "--hook", "--help, -h", "--version"] {
+        assert!(text.starts_with("Chief of Staff for Managers 0.5.0\n\n"), "{text}");
+        for option in ["--check", "--file", "--playbook", "--json", "--hook", "--help, -h", "--version"] {
             assert!(text.contains(&format!("\n  {option} ")) || text.contains(&format!("\n  {option}\n")), "{option}");
         }
     }
@@ -83,9 +88,9 @@ mod tests {
     fn version_prints_the_name_and_version_and_exits_0() {
         for list in [&["--version"][..], &["-psn_0_123", "--version"], &["--check", "/ws", "--version"]] {
             let out = decide_on(list).expect("no window");
-            assert_eq!((out.code, out.stdout.as_str(), out.stderr.as_str()), (0, "Chief of Staff for Managers 0.4.3\n", ""), "{list:?}");
+            assert_eq!((out.code, out.stdout.as_str(), out.stderr.as_str()), (0, "Chief of Staff for Managers 0.5.0\n", ""), "{list:?}");
         }
-        assert_eq!(env!("CARGO_PKG_VERSION"), "0.4.3");
+        assert_eq!(env!("CARGO_PKG_VERSION"), "0.5.0");
     }
 
     #[test]
@@ -110,7 +115,8 @@ mod tests {
 
     #[test]
     fn file_and_json_without_check_exit_2() {
-        for (list, option) in [(&["--json"][..], "--json"), (&["--file", "meeting-notes/x.md"], "--file"), (&["/some/folder", "--file", "meeting-notes/x.md"], "--file")] {
+        for (list, option) in [(&["--json"][..], "--json"), (&["--file", "meeting-notes/x.md"], "--file"), (&["/some/folder", "--file", "meeting-notes/x.md"], "--file"),
+            (&["--playbook"], "--playbook"), (&["/some/folder", "--playbook"], "--playbook"), (&["--playbook", "--json"], "--json")] {
             let out = decide_on(list).expect("no window");
             assert_eq!((out.code, out.stdout.as_str()), (2, ""), "{list:?}");
             assert_eq!(out.stderr, format!("{option} works only with --check\n\n{}", help()));
@@ -124,6 +130,9 @@ mod tests {
         assert_eq!((out.code, out.stdout.as_str()), (0, "Nothing could not be read\n"));
         let out = decide_on(&["--check", &ws, "extra"]).expect("no window");
         assert_eq!((out.code, out.stderr.as_str()), (2, format!("{}\n", check::USAGE).as_str()));
+        // 0.5.0: --playbook is the playbook's export check; plain --check, above, is as it was.
+        let out = decide_on(&["--check", &ws, "--playbook"]).expect("no window");
+        assert_eq!((out.code, out.stdout.as_str(), out.stderr.as_str()), (0, "Ready to export\n", ""));
         // Anything after --hook that isn't an option: the hook's own line, exit 0, so Claude's work goes on.
         let out = hook::run(&[OsString::from("--hook"), OsString::from("extra")], "{}");
         assert_eq!((out.code, out.stderr.lines().count()), (0, 1));

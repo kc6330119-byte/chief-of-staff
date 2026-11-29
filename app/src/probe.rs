@@ -5,6 +5,8 @@
 // MC_PROBE_NEW        the folder New Workspace… "saves" to, in place of the Save panel
 // MC_PROBE_SETUP      "1": "Set up in Claude Code" is "clicked" after New Workspace…; the message and its buttons are
 //                     printed, never shown
+// MC_PROBE_EXPORT    the folder Export Team Playbook… "saves" in, in place of the Save panel; unset, the panel is
+//                     "cancelled". The export's messages are printed ("export told", "export warned"), never shown.
 // An action prints the steps it would take ("action {...}"), or "action refused" for one not in the list; it never
 //                     runs osascript, opens Terminal or uses the clipboard (actions.rs, Recorder).
 // MC_PROBE            a script run in the window after every page load; it drives the pages like a person
@@ -29,6 +31,11 @@ pub fn picked_folder() -> Option<PathBuf> {
 pub fn saved_as(source: &str) -> Option<PathBuf> {
     if source != "starter-workspace" { return None; }
     std::env::var_os("MC_PROBE_NEW").map(PathBuf::from)
+}
+
+/// Where the team playbook kit is saved, in place of the Save panel.
+pub fn export_place() -> Option<PathBuf> {
+    std::env::var_os("MC_PROBE_EXPORT").map(PathBuf::from)
 }
 
 pub fn setup_clicked() -> bool {

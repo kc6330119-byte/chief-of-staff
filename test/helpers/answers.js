@@ -6,7 +6,7 @@ import path from 'node:path';
 
 export async function everyAnswer(site) {
   const paths = ['/api/config', '/api/today', '/api/today?week=this', '/api/today?week=last', '/api/meetings', '/api/board',
-    '/api/library', '/api/corrections', '/api/agents', '/api/people', '/api/people?private=1', '/api/help'];
+    '/api/library', '/api/corrections', '/api/agents', '/api/playbook', '/api/people', '/api/people?private=1', '/api/help'];
   for (const m of (await site.get('/api/meetings')).json.meetings) {
     paths.push(`/api/meeting?file=${encodeURIComponent(m.file)}`, `/api/meeting?file=${encodeURIComponent(m.file)}&private=1`);
   }
