@@ -1,6 +1,7 @@
 // The command line (0.4.1), read before anything of Tauri starts: --help and --version, the check (check.rs) and the
-// hook (hook.rs). 0.5.0 adds --playbook to the check. An option the app doesn't know prints the help and exits 2; it never opens the window. macOS may pass
-// -psn_<number> to an app it opens, which is passed over.
+// hook (hook.rs). 0.5.0 adds --playbook to the check, and 0.6.0 a shared note as --file shared/<name>.md. An option
+// the app doesn't know prints the help and exits 2; it never opens the window. macOS may pass -psn_<number> to an app
+// it opens, which is passed over.
 use std::ffi::OsString;
 
 use crate::check::{self, Outcome};
@@ -20,13 +21,18 @@ With no options, the app opens its window. With these, it prints its answer and 
                               can't be opened or isn't a workspace. Writes nothing.
   --file meeting-notes/<name>.md
                               With --check: only that summary.
+  --file shared/<name>.md     With --check: the shared notes' check on that note, in its place. Prints \"Ready to
+                              share\", or each thing the check found with the note's own line under it, then the
+                              colleagues the note names who were not in the meeting. Exits 0 when it is ready, 1
+                              when the check found something, 2 when the folder can't be opened or shared/ has no
+                              such note. Writes nothing.
   --playbook                  With --check: the team playbook's export check in its place, for the whole of
                               playbook/. Prints \"Ready to export\", or each thing the check found. Exits 0 when it
                               is ready, 1 when the check found something, 2 when the folder can't be opened or has
                               no playbook/. Writes nothing.
   --json                      With --check: the report as JSON.
-  --hook                      For Claude Code's hook in a workspace: check the summary, or the file under playbook/,
-                              named in the JSON on stdin.
+  --hook                      For Claude Code's hook in a workspace: check the summary, the shared note, or the
+                              file under playbook/, named in the JSON on stdin.
   --help, -h                  Print this help.
   --version                   Print the version.
 ", version())
@@ -78,7 +84,7 @@ mod tests {
             assert_eq!(out.stdout, help(), "{list:?}");
         }
         let text = help();
-        assert!(text.starts_with("Chief of Staff for Managers 0.5.0\n\n"), "{text}");
+        assert!(text.starts_with("Chief of Staff for Managers 0.6.0\n\n"), "{text}");
         for option in ["--check", "--file", "--playbook", "--json", "--hook", "--help, -h", "--version"] {
             assert!(text.contains(&format!("\n  {option} ")) || text.contains(&format!("\n  {option}\n")), "{option}");
         }
@@ -88,9 +94,9 @@ mod tests {
     fn version_prints_the_name_and_version_and_exits_0() {
         for list in [&["--version"][..], &["-psn_0_123", "--version"], &["--check", "/ws", "--version"]] {
             let out = decide_on(list).expect("no window");
-            assert_eq!((out.code, out.stdout.as_str(), out.stderr.as_str()), (0, "Chief of Staff for Managers 0.5.0\n", ""), "{list:?}");
+            assert_eq!((out.code, out.stdout.as_str(), out.stderr.as_str()), (0, "Chief of Staff for Managers 0.6.0\n", ""), "{list:?}");
         }
-        assert_eq!(env!("CARGO_PKG_VERSION"), "0.5.0");
+        assert_eq!(env!("CARGO_PKG_VERSION"), "0.6.0");
     }
 
     #[test]

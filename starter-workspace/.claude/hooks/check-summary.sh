@@ -1,19 +1,23 @@
 # Chief of Staff for Managers: checks a meeting summary after Claude saves it. .claude/settings.json runs this after
 # each Edit or Write, with Claude Code's JSON about the save on stdin. It only reads: it writes, changes and deletes
-# nothing. A save outside meeting-notes/ and playbook/ is passed over without starting the app. The app used is the
-# first copy, in /Applications then ~/Applications, that is 0.4.0 or later; an older one, which has no --hook, is never
-# started. The app checks the summary, and its exit code and what it prints are this script's: 2, with what it could
-# not read on stderr for Claude to fix, or 0, with a line for Claude on stdout when nothing could not be read (0.4.3 or
-# later). With no app to check it, the script tells Claude so without blocking: exit 0, and on stdout the JSON that
-# gives Claude Code a line for Claude.
+# nothing. A save outside meeting-notes/, playbook/ and shared/ is passed over without starting the app. The app used
+# is the first copy, in /Applications then ~/Applications, that is 0.4.0 or later; an older one, which has no --hook,
+# is never started. The app checks the summary, and its exit code and what it prints are this script's: 2, with what
+# it could not read on stderr for Claude to fix, or 0, with a line for Claude on stdout when nothing could not be read
+# (0.4.3 or later). With no app to check it, the script tells Claude so without blocking: exit 0, and on stdout the
+# JSON that gives Claude Code a line for Claude.
 #
 # A save under playbook/, the team playbook, goes to the app too (0.5.0 or later): it runs the playbook's export check
 # and answers the same way, 2 with what it found in the saved file, or 0 with a line that says the file is ready to
 # export. An app older than 0.5.0 says nothing about such a save.
+#
+# A save under shared/, the shared notes, goes to the app as well (0.6.0 or later): it runs the shared notes' check and
+# answers the same way, 2 with what it found in the saved note, or 0 with a line that says the note is ready to share.
+# An app older than 0.6.0 says nothing about such a save.
 
 payload=$(cat)
 case $payload in
-  */meeting-notes/* | */playbook/*) ;;
+  */meeting-notes/* | */playbook/* | */shared/*) ;;
   *) exit 0 ;;
 esac
 

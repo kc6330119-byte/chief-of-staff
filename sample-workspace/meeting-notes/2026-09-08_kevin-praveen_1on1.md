@@ -11,19 +11,17 @@
 
 ## Executive Summary
 
-A short but noticeably better 1:1 than July 28. Praveen is still on a noisy rotation: **12 pages last week, 9 of them noise**, from the **same two sources as in July** (PingPost flapping on the web login check, and the disk warnings). His most important point was about alert fatigue: *"When you get paged for junk enough times, you start assuming the next one's junk too. That's how you miss the real one. That's April, basically."*
+A short 1:1 about on-call noise, Praveen's plan to cut it, the detection pilot and coverage. Praveen had **12 pages last week, 9 of them noise**, from two sources (PingPost flapping on the web login check, and the disk warnings). On alert fatigue, he said: *"When you get paged for junk enough times, you start assuming the next one's junk too. That's how you miss the real one. That's April, basically."*
 
-This time Kevin asked Praveen for the fix rather than bringing one, and Praveen had a plan ready:
+Kevin asked Praveen for the fix, and Praveen had a plan ready:
 1. **Dedupe the PingPost flaps** so a check must fail **three times in a row** before it pages.
 2. A **weekly 30-minute alert review**: look at every page from the week and fix it, tune it, or delete it. Praveen will run it and bring **Riley**, so it doubles as on-call training.
 
 Kevin gave Praveen ownership ("That's your idea, so I want you to own it") and committed to **protecting the 30 minutes on the team calendar**.
 
-Praveen also shifted on the detection pilot. In July he said it would "page us more, not less." Today he proposed using its **shadow-mode noise labels as a second opinion in the review** ("I'd still decide"), and checked that it isn't "deciding who's on the team." Kevin reassured him and said any time the pilot saves should go into this review and into Riley.
+On the detection pilot, Praveen proposed using its **shadow-mode noise labels as a second opinion in the review** ("I'd still decide"), and checked that it isn't "deciding who's on the team." Kevin reassured him and said any time the pilot saves should go into this review and into Riley.
 
 On coverage: extra shifts are **better since Riley started shadowing**. **Riley is primary for the first time next week (week of Sep 14)**, with Praveen as secondary. Praveen called mentoring "the best part of the week."
-
-Not discussed: the **alert-hygiene sprint Kevin was going to request from Dana on July 28** (open 6 weeks, and the same alerts are still paging), Marco's backfill, the Sam pairing, and Praveen's ACT-111 design review.
 
 ---
 

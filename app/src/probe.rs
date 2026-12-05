@@ -9,6 +9,8 @@
 //                     "cancelled". The export's messages are printed ("export told", "export warned"), never shown.
 // An action prints the steps it would take ("action {...}"), or "action refused" for one not in the list; it never
 //                     runs osascript, opens Terminal or uses the clipboard (actions.rs, Recorder).
+// Copy on a shared note (0.6.0) puts both forms on a pasteboard of its own, never the clipboard, and prints what that
+//                     held ("copy put {...}"), how it ended ("copy outcome") and each line told to the page ("said").
 // MC_PROBE            a script run in the window after every page load; it drives the pages like a person
 //                     would and reports by requesting /__probe/<what>, which the core answers 404 and
 //                     this file prints. /__probe/done ends the app. /__probe/menu prints the File menu's items, and

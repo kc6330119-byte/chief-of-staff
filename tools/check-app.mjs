@@ -29,6 +29,27 @@
 //     with the tests' full playbook, at 1440 and 1100 px, it shows
 //     the version and its date and the four groups' cards, a guardrail's card says what it blocks, nothing can be pressed
 //     or typed in, nothing overflows, and no run writes anything; screenshots of each
+//   - Shared notes (0.6.0): on the sample as shipped the September 8 summary says "Shared note: ready", for the one
+//     note the sample ships (step 3), and the other five say "No shared note"; on a copy
+//     of the sample with the six hand-written notes, at 1440 and 1100 px, each summary has its line, one notice names
+//     the note that could not be matched to a meeting, and a meeting's page has its Shared note block: ready with the
+//     colleagues to read for, not ready with each finding's line number and the note's own line (the same the command
+//     line check prints) and Copy off, none with "Write shared notes in Claude Code", and that button off for a
+//     summary whose file name can't be passed to Terminal; View opens the note on its own page with its state, Copy
+//     and the link back; Copy hands the app both forms, the formatted text and the note's Markdown byte for byte (the
+//     probe build puts them on a pasteboard of its own, never the clipboard, and prints what it held); a copy asked
+//     for a note that is not ready, or a start asked for a name the app may not carry, does nothing and the page says
+//     so; no private text is on any of these pages and the run writes nothing; screenshots of each. The ready note
+//     has an opening line under its four header lines and a closing line after Your goals: View draws each as a
+//     paragraph of its own, and Copy hands over both, in both forms
+//   - Shared notes, when the window becomes active again (0.6.0, the fixes from the rehearsal): on a copy of the sample,
+//     this script writes notes in shared/ the way Claude Code would in Terminal, brings Finder to the front and comes
+//     back to the app's window. Each time the app tells the page, and the page reads once: the Meetings list's lines
+//     and its notice, a meeting's Shared note block, or the note on View. Every other part of the page is the very
+//     same nodes as before, a note half typed under "Since this meeting" keeps its text, the keyboard's focus and its
+//     caret, what was on screen stays where it was, a page with no shared-note part reads nothing, every request is
+//     a read, and the workspace holds only the changes this script made. This run takes the front of the screen
+//     for a few seconds, seven times
 //   - Meetings (0.3.2): the warnings are grouped by kind, most first, each with its count, and each group opens to its
 //     files; the counts add up to the total in the first line, which is the core's count and Today's last line;
 //     a screenshot with every group open
@@ -172,7 +193,8 @@ fs.rmSync(SETTINGS_DIR, { recursive: true, force: true });
 const events = [];
 const lsofs = {};
 const meetingRequests = [];
-async function run(profile, label, env, { timeout = 180000, untilWindow = false } = {}) {
+const timeline = [];
+async function run(profile, label, env, { timeout = 180000, untilWindow = false, onStep = null } = {}) {
   const child = spawn(exePath(profile), [], { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = '';
   const lsof = (when) => {
@@ -209,8 +231,21 @@ async function run(profile, label, env, { timeout = 180000, untilWindow = false 
     const dialog = line.match(/^\[probe\] dialog (\{.*\})$/);
     if (dialog) events.push({ run: label, what: 'dialog', data: JSON.parse(dialog[1]) });
     // An export (0.5.0 step 2): the save panel it would have shown, what it would have said, and how it ended.
+    // A copy of a shared note (0.6.0 step 2): what the pasteboard of its own then held, how it ended, and each line
+    // the app told the page.
+    const put = line.match(/^\[probe\] copy put (\{.*\})$/);
+    if (put) events.push({ run: label, what: 'copy-put', data: JSON.parse(put[1]) });
+    const copied = line.match(/^\[probe\] copy outcome (".*")$/);
+    if (copied) events.push({ run: label, what: 'copy-outcome', data: JSON.parse(copied[1]) });
+    const said = line.match(/^\[probe\] said (\{.*\})$/);
+    if (said) events.push({ run: label, what: 'said', data: JSON.parse(said[1]) });
     const exported = line.match(/^\[probe\] export (panel|told|warned|outcome) (".*")$/);
     if (exported) events.push({ run: label, what: `export-${exported[1]}`, data: JSON.parse(exported[2]) });
+    // The order of things in a run: each time the app said its window became active, each request the core received
+    // from the window, and each thing the probe script reported.
+    if (line === '[probe] active') timeline.push({ run: label, what: 'active' });
+    const req = line.match(/^\[probe\] ([A-Z]+) (\/\S*) -> (\d+)/);
+    if (req) timeline.push(req[2].startsWith('/__probe/') ? { run: label, what: 'report', name: req[2].match(/^\/__probe\/([\w-]+)/)?.[1] } : { run: label, what: 'request', method: req[1], target: req[2], status: Number(req[3]) });
     const asked = line.match(/^\[probe\] GET (\/api\/meeting\?\S*) -> (\d+)/);
     if (asked) meetingRequests.push({ run: label, target: asked[1], status: Number(asked[2]) });
     const m = line.match(/^\[probe\] GET \/__probe\/([\w-]+)\?(\S*) -> /);
@@ -218,6 +253,7 @@ async function run(profile, label, env, { timeout = 180000, untilWindow = false 
     const data = JSON.parse(decodeURIComponent(m[2]) || 'null');
     events.push({ run: label, what: m[1], data });
     if (m[1] === 'shot') screenshot(data);
+    if (m[1] === 'refresh-step' && onStep) onStep(data, child);
     if (m[1] === 'ready') lsof('pages loaded');
   };
   let buf = '';
@@ -352,6 +388,92 @@ const findingsBefore = hashTree(wsFindings);
 await run('debug', 'playbook-findings', { MC_PROBE_WORKSPACE: wsFindings, MC_PROBE: probeScript('playbook-findings'), MC_PROBE_EXPORT: findingsPlace }, { timeout: 90000 });
 const findingsChanged = changed(findingsBefore, hashTree(wsFindings));
 
+// Shared notes (0.6.0 step 2) on a copy of the sample with the six hand-written notes: one summary is left without a
+// note, one note has three lines added that the check finds, one more note names no summary, and one summary has a
+// file name that can't be passed to Terminal. The run may not change it. Copy in the probe build uses a pasteboard of
+// its own, and "Write shared notes in Claude Code" only records what it would run.
+const SHARED = { ready: '2026-09-10_kevin-riley_1on1.md', notReady: '2026-09-08_kevin-praveen_1on1.md', none: '2026-05-05_kevin-sam_1on1.md', unmatched: 'names-nothing.md' };
+const SHARED_NOTE = 'Kumquat: Praveen said the pager rota feels unfair since the spring reshuffle, and asked me to keep it between us until Friday.';
+const wsShared = `${WS}-shared`;
+fs.cpSync(DATA, wsShared, { recursive: true });
+fs.writeFileSync(path.join(wsShared, '.sample-workspace'), 'Marks this copy as the sample, so the demo badge shows.\n');
+fs.cpSync(path.join(REPO, 'test', 'fixtures', 'shared-sample', 'shared'), path.join(wsShared, 'shared'), { recursive: true });
+fs.rmSync(path.join(wsShared, 'shared', SHARED.none));
+// The ready note gets an opening line and a closing line (0.6.0), as the share-notes skill now writes them: a
+// paragraph between the four header lines and the first section, and one after the last section.
+const SHARED_OPENING = 'On the replica rebuild, I said: "a great pick."';
+const SHARED_CLOSING = 'See you in two weeks.';
+{
+  const file = path.join(wsShared, 'shared', SHARED.ready);
+  const text = fs.readFileSync(file, 'utf8');
+  const under = `**Source:** meeting-notes/${SHARED.ready}\n\n## What we covered\n`;
+  if (text.split(under).length !== 2 || !text.endsWith('\n')) throw new Error('the ready note is not in the shape this check adds its two lines to');
+  fs.writeFileSync(file, `${text.replace(under, `**Source:** meeting-notes/${SHARED.ready}\n\n${SHARED_OPENING}\n\n## What we covered\n`)}\n${SHARED_CLOSING}\n`);
+}
+fs.appendFileSync(path.join(wsShared, 'shared', SHARED.notReady),
+  '- Praveen has started tuning out repeat alerts.\n- You said the pager rota feels unfair since the spring reshuffle.\n- Manager-only note: do not send this line.\n');
+fs.writeFileSync(path.join(wsShared, 'shared', SHARED.unmatched), fs.readFileSync(path.join(wsShared, 'shared', SHARED.ready), 'utf8')
+  .replace(`meeting-notes/${SHARED.ready}`, 'meeting-notes/2026-01-01_nobody.md'));
+fs.copyFileSync(path.join(WS, 'meeting-notes', ODD_NAME), path.join(wsShared, 'meeting-notes', ODD_NAME));
+fs.mkdirSync(path.join(wsShared, 'notes'), { recursive: true });
+fs.writeFileSync(path.join(wsShared, 'notes', 'notes.json'), `${JSON.stringify({ version: 1, notes: [
+  { id: 'N-0c0ffee1', date: '2026-09-09', person: 'Praveen Iyer', meeting: null, item: null, text: SHARED_NOTE, created: '2026-09-09T09:00:00.000Z' },
+] }, null, 2)}\n`);
+// What may never show on these pages: the start of each Manager-only note in the summaries, and the note between
+// meetings. (The lines added to the note above are the note's own; a finding shows them and nothing around them.)
+const sharedPrivateTexts = [SHARED_NOTE.slice(0, 30), ODD_NOTE.slice(0, 30), ...privateTexts.slice(1)];
+// What the command line's check says of each note, to hold the window to: the same core, asked another way.
+const cliCheck = (name) => {
+  const res = sh(exePath('debug'), ['--check', wsShared, '--file', `shared/${name}`], { cwd: os.tmpdir() });
+  const out = res.stdout.split('\n');
+  const findings = [];
+  out.forEach((line, i) => {
+    const m = line.match(/^shared\/[^:]+: (line \d+: .*)$/);
+    if (m) findings.push({ found: m[1], quote: out[i + 1]?.startsWith('  > ') ? out[i + 1].slice(4) : null });
+  });
+  return { code: res.status, first: out[0], findings };
+};
+const sharedBefore = hashTree(wsShared);
+const sharedCli = Object.fromEntries(Object.entries(SHARED).filter(([k]) => k !== 'none').map(([k, name]) => [k, cliCheck(name)]));
+await run('debug', 'shared', { MC_PROBE_WORKSPACE: wsShared, MC_PROBE: probeScript('shared', sharedPrivateTexts) }, { timeout: 150000 });
+const sharedChanged = changed(sharedBefore, hashTree(wsShared));
+
+// The window becomes active again (0.6.0, the fixes from the rehearsal), on a copy of the sample as shipped: one shared
+// note, for September 8, ready. At each step the probe script asks for, this writes in shared/ what Claude Code would
+// (a note for September 10 and one that names no summary; a note for September 15; a line in September 8's that the
+// check finds; or nothing), brings Finder to the front, and comes back to the app the way a click on its Dock icon
+// does. The app's own window event then tells the page. Nothing here is the probe's doing but the reporting.
+const REFRESH = { sep8: '2026-09-08_kevin-praveen_1on1.md', sep10: '2026-09-10_kevin-riley_1on1.md', sep15: '2026-09-15_kevin-sam_1on1.md', unmatched: 'names-nothing.md' };
+const REFRESH_LINE = '- A line added in Terminal, with the mark (suggested).';
+const wsRefresh = `${WS}-refresh`;
+fs.cpSync(DATA, wsRefresh, { recursive: true });
+fs.writeFileSync(path.join(wsRefresh, '.sample-workspace'), 'Marks this copy as the sample, so the demo badge shows.\n');
+const refreshNote = (name) => fs.readFileSync(path.join(REPO, 'test', 'fixtures', 'shared-sample', 'shared', name), 'utf8');
+const refreshWrites = {
+  meetings() {
+    fs.writeFileSync(path.join(wsRefresh, 'shared', REFRESH.sep10), refreshNote(REFRESH.sep10));
+    fs.writeFileSync(path.join(wsRefresh, 'shared', REFRESH.unmatched), refreshNote(REFRESH.sep10).replace(`meeting-notes/${REFRESH.sep10}`, 'meeting-notes/2026-01-01_nobody.md'));
+  },
+  meeting() { fs.writeFileSync(path.join(wsRefresh, 'shared', REFRESH.sep15), refreshNote(REFRESH.sep15)); },
+  view() { fs.appendFileSync(path.join(wsRefresh, 'shared', REFRESH.sep8), `${REFRESH_LINE}\n`); },
+};
+const refreshBefore = hashTree(wsRefresh);
+const refreshSteps = [];
+await run('debug', 'refresh', { MC_PROBE_WORKSPACE: wsRefresh, MC_PROBE: probeScript('refresh') }, {
+  timeout: 150000,
+  async onStep(step, child) {
+    refreshWrites[step]?.();
+    const written = changed(refreshBefore, hashTree(wsRefresh)).filter((k) => !k.endsWith('/'));
+    sh('open', ['-a', 'Finder']);
+    await sleep(1000);
+    sh('open', [appPath('debug')]);
+    await sleep(300);
+    // Coming back is to the app already running, never a second one.
+    refreshSteps.push({ step, written, running: sh('pgrep', ['-f', exePath('debug')]).stdout.trim().split('\n').filter(Boolean).map(Number), pid: child.pid });
+  },
+});
+const refreshChanged = changed(refreshBefore, hashTree(wsRefresh)).filter((k) => !k.endsWith('/'));
+
 // The File menu, opened over the Help page, for its screenshot.
 await run('debug', 'file-menu', { MC_PROBE_WORKSPACE: WS, MC_PROBE: probeScript('file-menu') }, { timeout: 60000 });
 
@@ -385,6 +507,23 @@ const outsideDirsCreated = changed(outsideBefore, outsideAfter).filter((k) => k.
 let settingsValue = null;
 try { settingsValue = JSON.parse(settingsText); } catch { /* reported below */ }
 const wsChanged = changed(wsBefore, wsAfter).filter((k) => !k.endsWith('/'));
+// The refresh run: after each step, up to the probe script's next report, how many times the app said the window was
+// active and what the page then asked the core for.
+const afterStep = (n) => {
+  const all = timeline.filter((t) => t.run === 'refresh');
+  const starts = all.map((t, i) => (t.what === 'report' && t.name === 'refresh-step' ? i : -1)).filter((i) => i >= 0);
+  if (starts[n] === undefined) return null;
+  const rest = all.slice(starts[n] + 1);
+  const until = rest.findIndex((t) => t.what === 'report');
+  const span = until < 0 ? rest : rest.slice(0, until);
+  return { actives: span.filter((t) => t.what === 'active').length, requests: span.filter((t) => t.what === 'request').map((t) => `${t.method} ${decodeURIComponent(t.target)} ${t.status}`) };
+};
+const REFRESH_STEPS = ['meetings', 'meetings-idle', 'meeting', 'meeting-idle', 'view', 'view-idle', 'board'];
+const REFRESH_READS = { meetings: ['GET /api/meetings 200'], meeting: [`GET /api/meeting?file=${REFRESH.sep15} 200`], view: [`GET /api/shared?file=${REFRESH.sep8} 200`], board: [] };
+const refreshAfter = REFRESH_STEPS.map((_, i) => afterStep(i));
+const refreshLine = (lines, file) => lines?.find((l) => l.file === file);
+const refreshed = (what) => one(what, 'refresh');
+const near = (a, b) => typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) <= 1;
 let savedNotes = [];
 try { savedNotes = JSON.parse(fs.readFileSync(path.join(WS, 'notes', 'notes.json'), 'utf8')).notes; } catch { /* reported below */ }
 const csp = one('csp');
@@ -493,6 +632,33 @@ const exportTold = one('export-told', 'playbook') || '';
 // Actions (0.4.1): what the recording runner printed for each click, and what each should have been: osascript, with the
 // workspace folder and the command as its two arguments, and nothing else.
 const actionsSeen = one('actions');
+// Shared notes (0.6.0 step 2): what the 'shared' run reported, and what it is held to.
+const bothWidths = (what, ok) => [1440, 1100].every((w) => ev(what, 'shared').some((x) => Math.abs(x.width - w) <= 1 && ok(x)));
+const sharedBlocks = (name, ok) => bothWidths('shared-block', (x) => x.name === name && x.shown && x.aboveArticle && x.cutOff === 0 && !x.wide && x.leaks.length === 0 && x.status === '' && ok(x));
+const READY_LINE = 'Shared note: ready';
+const SHARED_LINES = [[ODD_NAME, 'No shared note', 'is-none'], ['2026-09-22_dana-kevin_1on1.md', READY_LINE, 'is-ready'], ['2026-09-15_kevin-sam_1on1.md', READY_LINE, 'is-ready'],
+  [SHARED.ready, READY_LINE, 'is-ready'], [SHARED.notReady, 'Shared note: not ready · the check found 3 things', 'is-not-ready'],
+  ['2026-07-28_kevin-praveen_1on1.md', READY_LINE, 'is-ready'], [SHARED.none, 'No shared note', 'is-none']];
+const COLLEAGUES = { ready: 'Before sending, read the lines that name: Praveen Iyer (6 lines), Sam Torres (1 line).',
+  notReady: 'Before sending, read the lines that name: Dana Whitfield (1 line), Sam Torres (1 line), Riley Brooks (7 lines).' };
+const noteHref = (name) => `#/meetings/shared/${encodeURIComponent(name)}`;
+const copyHref = (name) => `action:copy-shared-note:${encodeURIComponent(name)}`;
+const controlsAre = (note, expected) => JSON.stringify(note?.controls) === JSON.stringify(expected);
+const COPY_OFF = { text: 'Copy', href: null, disabled: true };
+const WHY_OFF = 'Copy is off while the check finds anything in the note.';
+const sameFindings = (note, cli) => JSON.stringify(note?.findings) === JSON.stringify(cli.findings);
+const COPIED = 'Copied. Paste it into a message or a document.';
+const NOT_COPIED = 'Nothing was copied. The check found 3 things in this note: fix them in the note, then copy.';
+const NAME_NOT_PASSED = "This summary's file name can't be passed to Terminal, so nothing was started.";
+const copyPuts = ev('copy-put', 'shared');
+const sharedReadyText = fs.readFileSync(path.join(wsShared, 'shared', SHARED.ready), 'utf8');
+// What Copy hands over (step 3): the note without its "Source:" line, which names a file in the manager's workspace.
+const SHARED_SOURCE_LINE = `**Source:** meeting-notes/${SHARED.ready}\n`;
+const sharedCopiedText = sharedReadyText.replace(SHARED_SOURCE_LINE, '');
+const sharedViews = (name, ok) => bothWidths('shared-view', (x) => x.name === name && !x.error && !x.bad && x.page === 'meetings' && x.current === 'meetings'
+  && x.block?.shown && x.block.cutOff === 0 && !x.block.wide && x.articleWide === 0 && !x.marksLeft && !x.privateSwitch && x.privateMarks === 0 && x.leaks.length === 0 && ok(x));
+const SHARED_SHOTS = ['meetings', 'block-ready', 'block-not-ready', 'block-none', 'block-odd-name', 'view-ready', 'view-not-ready']
+  .flatMap((n) => [`shared-shared-${n}.png`, `shared-shared-${n}-1100.png`]).concat(['shared-shared-copied.png', 'shared-shared-view-unmatched.png']);
 const sameFolder = (a, b) => { try { return fs.realpathSync(a) === fs.realpathSync(b); } catch { return a === b; } };
 const ranInTerminal = (plan, action, folder, command) => plan?.action === action && sameFolder(plan.folder, folder) && plan.steps.length === 1
   && plan.steps[0].osascript?.script.startsWith('on run argv\n') && plan.steps[0].osascript.script.includes('quoted form of folderPath')
@@ -538,8 +704,10 @@ const checklist = {
     && plans('session')[0]?.action === 'setup' && sameFolder(plans('session')[0].folder, WS) && plans('session')[0].steps.length === 1
     && /^This workspace is already set up\n/.test(plans('session')[0].steps[0].tell || '')
     && ranInTerminal(plans('session')[1], 'review', WS, 'claude "/review-transcript"')),
-  [`Agents: "Ask in Claude Code" on each of the ${AGENT_STEMS.length} agents' cards, "Run in Claude Code" on the skill's, none on the coach's; the skill's runs claude "/review-transcript" and risk-radar's claude "Use the risk-radar agent", and the page stays`]: verdict(
-    actionsSeen?.cards.length === AGENT_STEMS.length + 2 && actionsSeen.cards[0].file === 'CLAUDE.md' && actionsSeen.cards[0].buttons.length === 0
+  [`Agents: "Ask in Claude Code" on each of the ${AGENT_STEMS.length} agents' cards, "Run in Claude Code" on the review-transcript skill's, none on the coach's or on the share-notes and learn-my-voice skills'; the skill's runs claude "/review-transcript" and risk-radar's claude "Use the risk-radar agent", and the page stays`]: verdict(
+    actionsSeen?.cards.length === AGENT_STEMS.length + 1 + skillNames.length && skillNames.length === 3
+    && actionsSeen.cards[0].file === 'CLAUDE.md' && actionsSeen.cards[0].buttons.length === 0
+    && ['learn-my-voice', 'share-notes'].every((n) => actionsSeen.cards.some((c) => c.file === `.claude/skills/${n}/SKILL.md` && c.buttons.length === 0))
     && AGENT_STEMS.every((n) => actionsSeen.cards.some((c) => c.file === `.claude/agents/${n}.md` && c.buttons.length === 1
       && c.buttons[0].text === 'Ask in Claude Code' && c.buttons[0].href === `action:agent:${n}`))
     && actionsSeen.cards.some((c) => c.file === '.claude/skills/review-transcript/SKILL.md' && c.buttons.length === 1
@@ -598,6 +766,125 @@ const checklist = {
     one('export-outcome', 'playbook-findings') === 'NotReady(4)' && ev('export-panel', 'playbook-findings').length === 0 && ev('export-told', 'playbook-findings').length === 0
     && (one('export-warned', 'playbook-findings') || '').startsWith('The playbook is not ready to export\n\nNothing was exported. The check found 4 things:')
     && fs.readdirSync(findingsPlace).length === 0 && findingsChanged.length === 0),
+  'Meetings on the sample as shipped: the September 8 summary says "Shared note: ready", the other five say "No shared note", and there is no notice': verdict(
+    one('shared-sample', 'briefing')?.lines.length === 6 && one('shared-sample', 'briefing').lines.every((l) => l.inside
+      && (l.file === SHARED.notReady ? l.text === READY_LINE && l.tone === 'is-ready' : l.text === 'No shared note' && l.tone === 'is-none'))
+    && one('shared-sample', 'briefing').lines.filter((l) => l.file === SHARED.notReady).length === 1
+    && one('shared-sample', 'briefing').notice === null && !one('shared-sample', 'briefing').error),
+  'Meetings with shared notes, at 1440 px and at 1100 px wide: each summary has its one line (none, ready, or not ready with the number the check found), inside its row': verdict(
+    bothWidths('shared-lines', (x) => !x.error && !x.wide && x.leaks.length === 0
+      && JSON.stringify(x.lines.map((l) => [l.file, l.text, l.tone])) === JSON.stringify(SHARED_LINES) && x.lines.every((l) => l.inside))
+    && sharedCli.notReady.first === 'Not ready to share: the check found 3 things' && sharedCli.ready.first === 'Ready to share'),
+  'the note whose Source names no summary is listed in one notice, by file name, as could not be matched to a meeting, and opens from there': verdict(
+    bothWidths('shared-lines', (x) => x.notice === `1 shared note could not be matched to a meeting. Its “Source:” line names no summary in meeting-notes/: ${SHARED.unmatched}`
+      && x.noticeLinks.join() === noteHref(SHARED.unmatched))
+    && one('shared-unmatched-view', 'shared')?.hash === `#/meetings/shared/${SHARED.unmatched}` && one('shared-unmatched-view', 'shared').back?.text === '← All meetings'
+    && one('shared-unmatched-view', 'shared').block?.tone === 'is-blocked' && !one('shared-unmatched-view', 'shared').error
+    && /^This note could not be matched to a meeting/.test(one('shared-unmatched-view', 'shared').block.unmatched || '')
+    && controlsAre(one('shared-unmatched-view', 'shared').block.notes[0], [COPY_OFF])
+    && sameFindings(one('shared-unmatched-view', 'shared').block.notes[0], sharedCli.unmatched) && sharedCli.unmatched.findings.length === 1),
+  'the Shared note block, ready: the state, the colleagues with their line counts, View and Copy': verdict(
+    sharedBlocks('ready', (x) => x.tone === 'is-ready' && x.heading === 'Shared note' && x.notes.length === 1
+      && x.notes[0].state === `Ready to share. The check found nothing in shared/${SHARED.ready}. · for Riley Brooks` && x.notes[0].findings.length === 0
+      && x.notes[0].colleagues === COLLEAGUES.ready
+      && controlsAre(x.notes[0], [{ text: 'View', href: noteHref(SHARED.ready), disabled: false }, { text: 'Copy', href: copyHref(SHARED.ready), disabled: false }]))),
+  'the Shared note block, not ready: each finding with its line number and the note\'s own line, as the command line check prints them; Copy is off and says why': verdict(
+    sharedCli.notReady.code === 1 && sharedCli.notReady.findings.length === 3 && sharedCli.notReady.findings.every((f) => f.quote)
+    && sharedBlocks('not-ready', (x) => x.tone === 'is-blocked' && x.notes.length === 1
+      && x.notes[0].state === `Not ready to share. The check found 3 things in shared/${SHARED.notReady}. · for Praveen Iyer`
+      && sameFindings(x.notes[0], sharedCli.notReady) && x.notes[0].colleagues === COLLEAGUES.notReady
+      && controlsAre(x.notes[0], [{ text: 'View', href: noteHref(SHARED.notReady), disabled: false }, COPY_OFF]) && x.notes[0].why === WHY_OFF)),
+  'the Shared note block, no note: "No shared note" and the button "Write shared notes in Claude Code"; for a summary whose file name can\'t be passed to Terminal the button is off and the page says why': verdict(
+    sharedBlocks('none', (x) => x.tone === 'is-none' && x.notes.length === 1 && /^No shared note\./.test(x.notes[0].state)
+      && controlsAre(x.notes[0], [{ text: 'Write shared notes in Claude Code', href: `action:share-notes:${SHARED.none}`, disabled: false }]))
+    && sharedBlocks('odd-name', (x) => x.tone === 'is-none' && x.notes.length === 1
+      && controlsAre(x.notes[0], [{ text: 'Write shared notes in Claude Code', href: null, disabled: true }])
+      && /^This summary’s file name can’t be passed to Terminal/.test(x.notes[0].why || ''))),
+  'View opens the note on its own page, formatted, with the state at the top, Copy and the link back to the meeting; a note that is not ready is shown whole with Copy off': verdict(
+    sharedViews('ready', (x) => x.hash === `#/meetings/shared/${SHARED.ready}` && x.back?.text === '← Back to the meeting, Sep 10, 2026' && x.back.href === `#/meetings/${SHARED.ready}`
+      && x.block.tone === 'is-ready' && x.title === 'Riley & Kevin: 1:1 notes | September 10, 2026' && x.fields.join() === 'For:,From:,Meeting:,Source:' && new Set(x.fieldTops).size === 4
+      && x.headings.includes('What we covered') && x.tables > 0 && x.block.notes[0].colleagues === COLLEAGUES.ready
+      && controlsAre(x.block.notes[0], [{ text: 'Copy', href: copyHref(SHARED.ready), disabled: false }]))
+    && sharedViews('not-ready', (x) => x.hash === `#/meetings/shared/${SHARED.notReady}` && x.back?.href === `#/meetings/${SHARED.notReady}` && x.block.tone === 'is-blocked'
+      && sameFindings(x.block.notes[0], sharedCli.notReady) && controlsAre(x.block.notes[0], [COPY_OFF]) && x.block.notes[0].why === WHY_OFF && x.headings.includes('What we covered'))
+    && one('shared-view-clicked', 'shared')?.hash === `#/meetings/shared/${SHARED.ready}` && !!one('shared-view-clicked', 'shared').title
+    && one('shared-back', 'shared')?.hash === `#/meetings/${SHARED.ready}` && !!one('shared-back', 'shared').heading && one('shared-back', 'shared').block
+    && one('shared-no-note', 'shared')?.notice === 'There is no shared note named "nope.md" in shared/.' && !one('shared-no-note', 'shared').error),
+  'Copy, on the note\'s page and in the meeting\'s block: the app is handed one item in two forms, the formatted text and the note\'s Markdown byte for byte, each without the note\'s Source line, which View still shows, and the page says "Copied"': verdict(
+    copyPuts.length === 2 && copyPuts.every((p) => ['public.html', 'public.utf8-plain-text'].every((t) => p.types.includes(t))
+      && sharedReadyText.split(SHARED_SOURCE_LINE).length === 2 && p.plain === sharedCopiedText && !p.plain.includes('Source') && !p.html.includes('Source') && !p.html.includes('meeting-notes/')
+      && p.html.startsWith('<meta charset="utf-8"><h1>Riley &amp; Kevin: 1:1 notes | September 10, 2026</h1>')
+      && p.html.includes('<strong>For:</strong> Riley Brooks<br><strong>From:</strong> Kevin Collins<br>') && p.html.includes('<table border="1"') && !p.html.includes('class=') && !/\*\*|^## /m.test(p.html))
+    && ev('shared-copied', 'shared').length === 2 && ev('shared-copied', 'shared').every((x) => x.status === COPIED && !x.isError)
+    && ev('shared-copied', 'shared')[0].hash === `#/meetings/shared/${SHARED.ready}` && ev('shared-copied', 'shared')[1].hash === `#/meetings/${SHARED.ready}`
+    && ev('copy-outcome', 'shared').slice(0, 2).join() === 'Copied,Copied'),
+  'a copy asked for a note the check finds something in, or for a name that is no note, hands over nothing, and the page says so': verdict(
+    ev('copy-outcome', 'shared').join() === 'Copied,Copied,NotReady(3),NoNote' && copyPuts.length === 2
+    && ev('shared-copy-refused', 'shared').length === 2 && ev('shared-copy-refused', 'shared')[0].copyLinks === 0
+    && ev('shared-copy-refused', 'shared')[0].status === NOT_COPIED && ev('shared-copy-refused', 'shared')[0].isError
+    && controlsAre(ev('shared-copy-refused', 'shared')[0].block?.notes[0], [COPY_OFF])
+    && ev('shared-copy-refused', 'shared')[1].status === 'Nothing was copied: shared/ has no note by that name.' && ev('shared-copy-refused', 'shared')[1].isError),
+  '"Write shared notes in Claude Code" would open Terminal in the workspace with /share-notes and the summary\'s file; the page stays': verdict(
+    plans('shared').length === 1 && ranInTerminal(plans('shared')[0], `share-notes:${SHARED.none}`, wsShared, `claude "/share-notes meeting-notes/${SHARED.none}"`)
+    && one('shared-write-clicked', 'shared')?.stayed === true && one('shared-write-clicked', 'shared').href === `action:share-notes:${SHARED.none}`),
+  'an address that carries any other name (a space, a quote, a semicolon, "$(", a backtick, "..", a name that is no summary) starts nothing; for each one that reaches the app, the page says the name can\'t be passed to Terminal': verdict(
+    one('shared-write-refused', 'shared')?.tried.length === 12 && plans('shared').length === 1
+    // Each either reached the app, which refused it and said so, or was no address the window would hand over at all.
+    && one('shared-write-refused', 'shared').statuses.every((t) => t === NAME_NOT_PASSED || t === '')
+    && ev('action-refused', 'shared').length === one('shared-write-refused', 'shared').statuses.filter((t) => t === NAME_NOT_PASSED).length
+    && ev('said', 'shared').filter((x) => x.message === NAME_NOT_PASSED && x.ok === false).length === ev('action-refused', 'shared').length
+    // The plain ones always reach it: a name that is no summary, "..", a path, and a name with a query.
+    && one('shared-write-refused', 'shared').tried.every((href, i) => !/nope\.md$|:\.\.$|\.\.\/meeting-notes|\?x=1$/.test(href) || one('shared-write-refused', 'shared').statuses[i] === NAME_NOT_PASSED)),
+  'the shared notes run wrote nothing in the workspace, and no private text was on any of its pages': verdict(
+    sharedChanged.length === 0 && ev('shot-refused', 'shared').length === 0 && ev('error', 'shared').length === 0 && ev('done', 'shared').length === 1),
+  'screenshots of the Meetings list, each Shared note block and a note\'s own page, at 1440 px and at 1100 px': verdict(SHARED_SHOTS.every((f) => shotsTaken.includes(f))),
+  'coming back to the app\'s window: each time, the app tells the page once and the page reads its shared-note parts once (Meetings, a meeting, View) and nothing on the Board; every request of the run is a read; it is the same app, never a second one': verdict(
+    ev('refresh-step', 'refresh').join() === REFRESH_STEPS.join() && refreshSteps.length === REFRESH_STEPS.length
+    && REFRESH_STEPS.every((step, i) => refreshAfter[i]?.actives === 1 && JSON.stringify(refreshAfter[i].requests) === JSON.stringify(REFRESH_READS[step.split('-')[0]]))
+    && timeline.filter((t) => t.run === 'refresh' && t.what === 'request').every((t) => t.method === 'GET')
+    && refreshSteps.every((x) => x.running.length === 1 && x.running[0] === x.pid)
+    && ev('error', 'refresh').length === 0 && ev('done', 'refresh').length === 1),
+  'coming back with new notes in shared/, on Meetings: the summary\'s line and the notice change in place; the list, the tracked table and the heading are the same nodes, and the window is where it was scrolled to': verdict(
+    refreshed('refresh-meetings')?.came && refreshed('refresh-meetings').drawn
+    && refreshed('refresh-meetings').before.every((l) => (l.file === REFRESH.sep8 ? l.text === READY_LINE : l.text === 'No shared note')) && refreshed('refresh-meetings').beforeNotice === null
+    && refreshed('refresh-meetings').lines.length === 6
+    && refreshed('refresh-meetings').lines.every((l) => l.inside && l.oneLine && ([REFRESH.sep8, REFRESH.sep10].includes(l.file) ? l.text === READY_LINE && l.tone === 'is-ready' : l.text === 'No shared note' && l.tone === 'is-none'))
+    && !!refreshLine(refreshed('refresh-meetings').lines, REFRESH.sep10)
+    && refreshed('refresh-meetings').notice === `1 shared note could not be matched to a meeting. Its “Source:” line names no summary in meeting-notes/: ${REFRESH.unmatched}`
+    && refreshed('refresh-meetings').kept > 40 && refreshed('refresh-meetings').sameNodes && refreshed('refresh-meetings').sameLines
+    && refreshed('refresh-meetings').y > 0 && refreshed('refresh-meetings').yAfter === refreshed('refresh-meetings').y && !refreshed('refresh-meetings').error),
+  'coming back with a new note, on a meeting\'s page: the Shared note block alone is drawn again; the summary and "Since this meeting" are the same nodes, and a note half typed there keeps its text, the keyboard\'s focus and its caret, at the same place on screen': verdict(
+    refreshed('refresh-meeting')?.came && refreshed('refresh-meeting').drawn
+    && refreshed('refresh-meeting').before?.tone === 'is-none' && refreshed('refresh-meeting').block?.tone === 'is-ready'
+    && refreshed('refresh-meeting').block.notes[0].state === `Ready to share. The check found nothing in shared/${REFRESH.sep15}. · for Sam Torres`
+    && controlsAre(refreshed('refresh-meeting').block.notes[0], [{ text: 'View', href: noteHref(REFRESH.sep15), disabled: false }, { text: 'Copy', href: copyHref(REFRESH.sep15), disabled: false }])
+    && refreshed('refresh-meeting').kept > 100 && refreshed('refresh-meeting').sameNodes && refreshed('refresh-meeting').sameBox
+    && refreshed('refresh-meeting').value === 'Half a note, typed before going to Terminal' && refreshed('refresh-meeting').focused
+    && refreshed('refresh-meeting').caret.join() === '4,4' && refreshed('refresh-meeting').y > 0 && near(refreshed('refresh-meeting').topAfter, refreshed('refresh-meeting').top)),
+  'coming back with the note changed, on View: the note and what the check found are drawn again, where the window was scrolled to': verdict(
+    refreshed('refresh-view')?.came && refreshed('refresh-view').drawn && refreshed('refresh-view').before?.tone === 'is-ready'
+    && refreshed('refresh-view').block?.tone === 'is-blocked' && refreshed('refresh-view').block.notes[0].findings.length === 1
+    && refreshed('refresh-view').block.notes[0].findings[0].quote === REFRESH_LINE && controlsAre(refreshed('refresh-view').block.notes[0], [COPY_OFF])
+    && refreshed('refresh-view').lines.join() === REFRESH_LINE.slice(2) && !refreshed('refresh-view').error && !refreshed('refresh-view').bad
+    && refreshed('refresh-view').y > 0 && refreshed('refresh-view').yAfter === refreshed('refresh-view').y),
+  'coming back with nothing new, on Meetings, a meeting, View and the Board: every node of the page is the same one, the half-typed note is as it was, and the window is where it was': verdict(
+    ['refresh-meetings-idle', 'refresh-meeting-idle', 'refresh-view-idle', 'refresh-board'].every((w) => refreshed(w)?.came && refreshed(w).sameNodes)
+    && ['refresh-meetings-idle', 'refresh-meeting-idle', 'refresh-view-idle'].every((w) => refreshed(w).yAfter === refreshed(w).y)
+    && refreshed('refresh-meeting-idle').value === 'Half a note, typed before going to Terminal' && refreshed('refresh-board').kept > 100 && !refreshed('refresh-board').error),
+  'the coming-back run left the workspace as this script wrote it: the four notes it changed in shared/, and nothing by the app': verdict(
+    JSON.stringify(refreshChanged) === JSON.stringify([REFRESH.sep8, REFRESH.sep10, REFRESH.sep15, REFRESH.unmatched].map((f) => `shared/${f}`).sort())
+    && JSON.stringify(refreshSteps.at(-1)?.written) === JSON.stringify(refreshChanged)
+    && ['refresh-meetings.png', 'refresh-meeting.png', 'refresh-view.png'].every((f) => shotsTaken.includes(f))),
+  'a note with an opening line and a closing line: View draws the opening as a paragraph between the header\'s lines and the first heading and the closing as the last paragraph, each inside the note\'s column; a note without them has neither': verdict(
+    sharedViews('ready', (x) => x.opening?.text === SHARED_OPENING && x.opening.shown && x.opening.belowHeader && x.closing?.text === SHARED_CLOSING && x.closing.shown && x.closing.belowLastSection
+      && x.headings.join() === 'What we covered,What we decided,Action items,Still open from earlier,Your goals' && x.fields.join() === 'For:,From:,Meeting:,Source:')
+    && sharedViews('not-ready', (x) => x.opening === null && x.closing === null)
+    && sharedCli.ready.first === 'Ready to share'),
+  'Copy hands over the opening line and the closing line in both forms, in their places: the Markdown as written, and the formatted text as two paragraphs': verdict(
+    copyPuts.length === 2 && copyPuts.every((p) => p.plain === sharedCopiedText
+      && p.plain.includes(`**Meeting:** September 10, 2026\n\n${SHARED_OPENING}\n\n## What we covered\n`) && p.plain.endsWith(`\n\n${SHARED_CLOSING}\n`)
+      && p.html.includes('<p>On the replica rebuild, I said: &quot;a great pick.&quot;</p>\n<h2>What we covered</h2>') && p.html.endsWith(`</ul>\n<p>${SHARED_CLOSING}</p>\n`))),
+  'pasting a copied note into Mail, Slack, a document and a plain-text field': 'needs Kevin (the check never touches the clipboard: click Copy in the app, then paste)',
   'People, one person\'s page and Agents at 1440 px and at 1100 px wide: drawn, nothing overflows, nothing cut off': verdict(
     ['people', 'person', 'agents'].every((n) => [1440, 1100].every((w) => ev('section-layout').some((x) => x.name === n && Math.abs(x.width - w) <= 1
       && x.rows > 0 && x.problemCount === 0
@@ -790,6 +1077,20 @@ const report = {
       findings: playbookFindings, findingsWorkspaceChanged: findingsChanged, kit: kitList, kitOk,
       panel: one('export-panel', 'playbook'), told: exportTold, outcome: one('export-outcome', 'playbook'),
       withFindings: { outcome: one('export-outcome', 'playbook-findings'), warned: one('export-warned', 'playbook-findings'), written: fs.readdirSync(findingsPlace) },
+    },
+    sharedNotes: {
+      onTheSample: one('shared-sample', 'briefing'), lines: ev('shared-lines', 'shared'), blocks: ev('shared-block', 'shared'), views: ev('shared-view', 'shared'),
+      viewClicked: one('shared-view-clicked', 'shared'), back: one('shared-back', 'shared'), unmatched: one('shared-unmatched-view', 'shared'), noNote: one('shared-no-note', 'shared'),
+      commandLine: sharedCli,
+      copy: { puts: copyPuts.map((p) => ({ types: p.types, htmlBytes: p.html?.length ?? null, htmlStart: p.html?.slice(0, 160) ?? null, plainIsTheFileWithoutItsSourceLine: p.plain === sharedCopiedText, sourceInHtml: p.html?.includes('Source') ?? null })),
+        outcomes: ev('copy-outcome', 'shared'), copied: ev('shared-copied', 'shared'), refused: ev('shared-copy-refused', 'shared'), said: ev('said', 'shared') },
+      write: { clicked: one('shared-write-clicked', 'shared'), plans: plans('shared'), refused: one('shared-write-refused', 'shared'), refusedByTheApp: ev('action-refused', 'shared') },
+      workspaceChanged: sharedChanged, oddMeetingInTheSession: one('odd-meeting')?.shared,
+    },
+    comingBackToTheWindow: {
+      steps: REFRESH_STEPS.map((step, i) => ({ ...refreshSteps[i], ...refreshAfter[i] })), meetings: refreshed('refresh-meetings'), meetingsIdle: refreshed('refresh-meetings-idle'),
+      meeting: refreshed('refresh-meeting'), meetingIdle: refreshed('refresh-meeting-idle'), view: refreshed('refresh-view'), viewIdle: refreshed('refresh-view-idle'),
+      board: refreshed('refresh-board'), workspaceChanged: refreshChanged,
     },
     sectionLayout: ev('section-layout'),
     peopleColumns: ev('people-columns'),

@@ -1,4 +1,4 @@
-> History: this is the spec of Mission Control Native 0.1.1, kept as it was. Chief of Staff for Managers 0.1.0 was built from it.
+> History: this is the spec of Mission Control Native 0.1.1, kept as it was. Chief of Staff for Managers 0.1.0 was built from it. The last section, added for 0.6.0, holds the decisions made for shared notes; README.md and help.md describe every other version.
 
 # Mission Control site: build spec
 
@@ -396,3 +396,100 @@ Made in the Rust core only; server.js and lib/ stay as the "before". test/native
     here disappears there too. The script runs no git command in that folder: nothing is added, committed,
     tagged or pushed. The file count, the scan and the "test run changed nothing" check leave out that .git.
     A folder without .git is replaced as before, and only if this script made it.
+
+## Decisions (Chief of Staff for Managers 0.6.0, shared notes, 2026-12-03)
+80. A shared note is a version of one summary written to the other person in the meeting, saved as
+    `shared/<the summary's file name>`: a title, `**For:**`, `**From:**`, `**Meeting:**` and `**Source:**
+    meeting-notes/<file name>` lines, then What we covered, What we decided, Action items, Still open from
+    earlier and Your goals. A note belongs to the summary its Source line names, not to its own file name. A
+    file in `shared/` is never read as a meeting.
+81. The check on a note is the core's (core/src/shared.rs), and is the same from `--check <folder> --file
+    shared/<name>.md`, from the hook on each save, on the pages and at Copy. A note is not ready while the
+    check finds: no For or Source line, a For person who is not in people.md, is the manager, or did not attend
+    the source; the words "Manager-only" or the mark "(suggested)"; six or more words in a row that also stand
+    in the source's Other Insights (outside quotation marks there), in another person's Goals Review entry, in
+    a row a note may not take, or in a note in notes/notes.json; an action item ID that no summary defines, or
+    one from a meeting the For person did not attend; a path under a home folder; or an email address. A run
+    of words does not count when the same run, whole, stands in a part of the source a note may take it from.
+    Nothing exempts words from notes/notes.json. README.md has the rules in full.
+82. The check compares words and cannot judge meaning. So no page, message or skill says a note is safe to
+    send: the words are "ready" and "the check found nothing", with the people the note names who were not in
+    the meeting listed for the manager to read. Help says what the check can't catch.
+83. A finding shows the note's own line and nothing else. No page shows the summary's Other Insights, a
+    Manager-only note or a note between meetings because of this feature.
+84. The Meetings page gives each summary one line ("No shared note", "Shared note: ready", "Shared note: not
+    ready" with the count), and lists notes that name no summary in one notice. A meeting's page has a Shared
+    note block. View shows a note whole on a page of its own, with each of its header lines on a line of its
+    own. Opening any of these writes nothing.
+85. Copy is done by the app, not by a page: the pages have no clipboard access and no request a page can make
+    returns a note's Markdown. The app asks the core, which runs the check again and hands the content over
+    only when it finds nothing. The clipboard gets one item in two forms, HTML and the note's Markdown as
+    plain text. There is no way to skip the check in the app.
+86. The copy leaves out the note's Source line, in both forms: the person receiving the note has no use for a
+    file name from the manager's workspace. Only the line the check reads as the source goes; every other byte
+    of the Markdown is as written. View still shows the line and the file is never changed.
+87. "Write shared notes in Claude Code" is the one action that carries a name into a command. It starts only
+    for a summary the core lists whose name is made of ASCII letters, digits, ".", "-" and "_" and has no ".."
+    in it; the name is taken from the address as it is, with nothing decoded, and checked again just before
+    launch. For any other name nothing is copied or run, and the page says the name can't be passed to
+    Terminal.
+88. The share-notes skill writes a note from one summary and never reads notes/notes.json. It never carries
+    Other Insights, anything suggested, another person's Goals Review entry (the manager's included), an open
+    item from a meeting the person did not attend, Flip Cards or FAQ. From the Executive Summary it takes only
+    what was said in this meeting; from an open item with no ID, never the row's own count, dates or "Status
+    now" wording, which the check does not pass; from the person's goals entry, each goal's name and target
+    and what was said, with no status label and nothing worked out. Its reply gives what was left out by
+    section and count, never by content, counting only whole rows, cards, entries and points, under the same
+    headings every time. It sends nothing. The review-transcript skill keeps the Executive Summary to what
+    was said in the meeting, with no assessment of a person, because a shared note may draw from it and the
+    check passes those words. The sample's six summaries were brought to that rule by moving sentences
+    inside each file, to Other Insights or out as a copy of what the summary already said; no table row
+    changed, so only the meetings' own pages read differently.
+89. The learn-my-voice skill writes templates/voice.md from the manager's own lines in transcripts/ and nothing
+    else: wording only, no judgment of anyone, and never a quote from another person's lines. The page is at
+    most fifteen bullets, one or two a part, about 250 words, with no counts, averages or shares. It asks
+    before replacing an existing page, and saves once. The app does not read the voice page.
+90. The sample ships one shared note (September 8, ready), a voice page from its two transcripts, and a second
+    transcript to review. The starter ships both skills and neither a voice page nor a shared note. Each
+    CLAUDE.md has one more standing rule, about shared/.
+91. Inside a workspace the app still writes only its four files. Nothing here writes in shared/ or templates/:
+    Claude Code does, when the manager runs a skill.
+92. A note written in Terminal shows on the page that is open. When the main window becomes active again the app
+    tells its page, and the page reads its shared-note parts again, with the reads it already uses: on Meetings
+    each summary's line and the notice of notes that match no meeting; on a meeting's page the Shared note
+    block; on View the note. A part whose answer changed is drawn again in place; a part that did not is left
+    alone. Nothing else on the page is drawn: the summary, the tracked table and "Since this meeting" keep their
+    nodes, so a note half typed keeps its text, the keyboard's focus and its caret, and what is on screen stays
+    where it is. Every other page reads nothing. Nothing is written, and the app does not watch the folder: a
+    note saved while the window stays in front shows the next time the window is come back to or the page is
+    opened.
+93. A shared note may have one opening line and one closing line; this replaces the skill's rule of no greeting
+    and no sign-off. The opening line, two sentences at most, stands between the four header lines and What we
+    covered. It holds thanks or credit for something specific, only when the Executive Summary reports that
+    the manager gave it in this meeting and in the manager's words where it quotes them, and the one action
+    item the person owns with the nearest due date; with neither, there is none. The closing line is one
+    sentence after Your goals, taken word for word from the Closing part of templates/voice.md when a phrase
+    there fits the end of a written note; with no voice page or no such phrase, there is none. Neither adds
+    praise, a promise, a wish or advice the summary does not report as said: the manager reads the note
+    before sending it, and anything warmer is the manager's to add. The skill's reply says where each line
+    came from. The check, View and Copy have no rule about where a note's text stands: both lines are checked,
+    drawn and copied as every other line is, and the check did not change.
+94. From the second rehearsal, in the share-notes skill, with no change to the check. When the check finds a
+    line whose content came from a part a note may carry, the fact stays: the line is written again, closer to
+    that part's words, saved again and named in the reply; a line is taken out only when its content came from
+    a part a note never carries. The case that prompted it: a line rewritten as "I" matched a suggested Open
+    Items row that quotes the manager, though the fact stood in the Executive Summary. The skill's "What the
+    check can't see" names that case.
+95. What we decided holds only decisions that are not already a row under Action items; when every decision
+    is a row there, its one line is "Nothing beyond the action items." A line under Still open from earlier
+    says what was said about its item only when no line above already says it, and otherwise ends at Open,
+    Done or Dropped.
+96. Outside quotation marks a shared note has no "today", "this morning", "tomorrow", "next week" or "last
+    week". It gives the date, or words that still read right a week later, such as "that morning" or "the
+    week before"; a Due cell gives the date, never "Today". The person reads the note days after the meeting.
+97. In the reply, part of a section, row or entry is "part of" and nothing more: not what it was, not where
+    else it stands, not how many. Under "Colleagues the note names" the reply adds one line for any name in
+    the note that is not in people.md, since the check lists only people.md's names.
+98. A line found again after one rewrite is taken out, and the reply says which fact is missing, so the manager
+    can add it by hand. This bounds decision 94: one rewrite, then the fact is reported and not forced past
+    the check.

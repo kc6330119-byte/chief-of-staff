@@ -107,7 +107,7 @@ describe('the test server has no actions', () => {
 });
 
 describe('the Agents page as the app draws it', () => {
-  test('"Ask in Claude Code" on each agent, "Run in Claude Code" on the skill, none on the coach', async () => {
+  test('"Ask in Claude Code" on each agent, "Run in Claude Code" on the review-transcript skill, none on the coach or the other two skills', async () => {
     const html = (await openPage(site, '#/agents', { config: { demo: true, actions: true } })).el('app').innerHTML;
     const cards = cardsOf(html).map((c) => ({
       file: c.match(/<p class="agent-file"><code>([^<]+)<\/code>/)[1],
@@ -117,7 +117,11 @@ describe('the Agents page as the app draws it', () => {
       { file: 'CLAUDE.md', buttons: [] },
       ...['blind-spot-check', 'commitment-tracker', 'negotiation-prep', 'one-on-one-prep', 'risk-radar']
         .map((n) => ({ file: `.claude/agents/${n}.md`, buttons: [[`action:agent:${n}`, 'Ask in Claude Code']] })),
+      // 0.6.0: learn-my-voice and share-notes are listed too. Neither has a button here: share-notes is started
+      // from a meeting's page, with the summary's name.
+      { file: '.claude/skills/learn-my-voice/SKILL.md', buttons: [] },
       { file: '.claude/skills/review-transcript/SKILL.md', buttons: [['action:review', 'Run in Claude Code']] },
+      { file: '.claude/skills/share-notes/SKILL.md', buttons: [] },
     ]);
   });
 
@@ -132,7 +136,7 @@ describe('the Agents page as the app draws it', () => {
     try {
       const html = (await openPage(odd, '#/agents', { config: { demo: true, actions: true } })).el('app').innerHTML;
       const links = [...html.matchAll(/href="(action:[^"]*)"/g)].map((m) => m[1]);
-      assert.equal(cardsOf(html).length, 9);
+      assert.equal(cardsOf(html).length, 11);
       assert.deepEqual(links.filter((l) => l.startsWith('action:agent:')).sort(),
         ['blind-spot-check', 'commitment-tracker', 'negotiation-prep', 'one-on-one-prep', 'risk-radar'].map((n) => `action:agent:${n}`));
     } finally {

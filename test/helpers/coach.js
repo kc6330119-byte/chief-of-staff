@@ -12,6 +12,20 @@ export const LAST_STEP = '9. The app checks the summary when you save it and tel
 export const PLACEHOLDER_RULE = `- If a table has no rows, leave it with its header rows only. Never add a placeholder
   row such as "None": every row in Action Items is read as an item.
 `;
+// 0.6.0, after the rehearsal: what the Executive Summary may hold, and why. A section of its own, between the review
+// steps and Dates.
+export const EXECUTIVE_SUMMARY = `## Executive Summary
+- The Executive Summary holds only what was said in this meeting.
+- A comparison with an earlier meeting, anything taken from another meeting's summary, and anything that
+  did not come up go in Other Insights. When it is about a tracked item, put it in that item's row under
+  Open Items from Earlier Meetings, in "Status now".
+- No assessment of a person there, such as how they seemed or sounded ("tired", "didn't sound bought in",
+  "answers got shorter"). That goes in Other Insights, and anything about wellbeing in the Manager-only
+  note. The first sentence may describe the meeting itself: its length and its topics.
+- Why: a shared note may draw from the Executive Summary, and the app's check passes those words. A line
+  there about what was not said, or about another person's meeting, could go to the other person as written.
+
+`;
 export const STANDING_RULES = `## Standing rules
 1. Use only information dated on or before the meeting. Ignore anything later.
 2. Mark anything that wasn't said in the meeting as "(suggested)". Don't invent facts.
@@ -33,6 +47,11 @@ export const playbookRule = (n) => `${n}. playbook/ is shared with the team. Put
    people.md. The app checks each file there when you save it.
 `;
 export const PLAYBOOK_SOURCE = ', playbook/';
+// 0.6.0: the Standing rule about shared/, after the playbook's: the sample's eighth and the starter's seventh.
+export const sharedRule = (n) => `${n}. shared/ holds notes written to the other person in a meeting. Write one only with the share-notes skill,
+   and put nothing in it from Other Insights, a Manager-only note or notes/notes.json. The app checks each
+   note there when you save it.
+`;
 // 0.5.0, in the starter's "Setting up this workspace": a step for the playbook's dates, after step 3; the two steps
 // after it moved down one.
 export const SETUP_PLAYBOOK_STEP = `4. In playbook/, set each "Last reviewed:" date and the date of the newest entry in
@@ -41,12 +60,12 @@ export const SETUP_PLAYBOOK_STEP = `4. In playbook/, set each "Last reviewed:" d
 `;
 
 // Step 3 of the starter's "Setting up this workspace", before 0.4.0 step 3 added the skill to it, and as it is now
-// (0.4.2 added setting "Last reviewed").
+// (0.4.2 added setting "Last reviewed"; 0.6.0, with three skills, says "every skill" where it named one).
 export const SETUP_STEP3_BEFORE = `3. In this file and in every agent in .claude/agents/, replace "the manager" with the
    manager's first name where it names them, keeping the grammar right. Put the company
    name in templates/meeting-summary-template.md in place of <Company>.
 `;
-export const SETUP_STEP3 = `3. In this file, in every agent in .claude/agents/ and in the review-transcript skill in
+export const SETUP_STEP3 = `3. In this file, in every agent in .claude/agents/ and in every skill in
    .claude/skills/, replace "the manager" with the manager's first name where it names
    them, keeping the grammar right, and set "Last reviewed:" to today's date, written
    YYYY-MM-DD. Put the company name in templates/meeting-summary-template.md in place of
@@ -67,13 +86,16 @@ export function skillSections(dir) {
   return skill.slice(skill.search(/^## /m));
 }
 
-// Step 1's CLAUDE.md: without the Standing rules (the sample's sixth and 0.5.0's playbook rule with them), the skills
+// Step 1's CLAUDE.md: without the Standing rules (the sample's sixth, 0.5.0's playbook rule and 0.6.0's rule about
+// shared/ with them), the skills
 // folder and playbook/ in Sources, reviewed on 2026-10-14, and with the skill's sections, less the two lines step 2
-// added, back before "Notes between meetings"; and in the starter, setup step 3 as it was before step 3 of 0.4.0 and
+// added and the Executive Summary section, back before "Notes between meetings"; and in the starter, setup step 3 as it was before step 3 of 0.4.0 and
 // no step for the playbook.
 export function claudeAsInStep1(dir) {
-  const moved = skillSections(dir).replace(LAST_STEP, '').replace(PLACEHOLDER_RULE, '');
+  const moved = skillSections(dir).replace(LAST_STEP, '').replace(PLACEHOLDER_RULE, '').replace(EXECUTIVE_SUMMARY, '');
   return read(dir, 'CLAUDE.md')
+    .replace(sharedRule(8), '')
+    .replace(sharedRule(7), '')
     .replace(playbookRule(7), '')
     .replace(playbookRule(6), '')
     .replace(`notes/notes.json${PLAYBOOK_SOURCE}\n`, 'notes/notes.json\n')

@@ -11,13 +11,13 @@
 
 ## Executive Summary
 
-A short confidence-building 1:1 four days before Riley's **first primary on-call week (starts Monday, Sep 14)**. Riley opened with nerves: *"I keep thinking about April. What if something like that happens and I miss it?"* Kevin reframed it: in April **nobody missed a page, because there was no page**. The alert wasn't routed to anyone, that's a system problem, and **Sam is fixing it**. Riley won't be alone: **Praveen is secondary all week**, and "calling your secondary isn't failing, it's the process working."
+A short 1:1 four days before Riley's **first primary on-call week (starts Monday, Sep 14)**. Riley said: *"I keep thinking about April. What if something like that happens and I miss it?"* Kevin's answer: in April **nobody missed a page, because there was no page**. The alert wasn't routed to anyone, that's a system problem, and **Sam is fixing it**. Riley won't be alone: **Praveen is secondary all week**, and "calling your secondary isn't failing, it's the process working."
 
-Kevin told the story of his own first on-call (restarting the wrong production database and taking down order entry for 20 minutes), then used it to raise one piece of feedback gently: the **Keller & Moss ticket was reopened last week** because Riley closed it when the job completed, not when the customer confirmed. Riley owned it; Kevin said "that's how everybody learns that one" and asked Riley to **add "customer confirmed" to the close checklist**.
+Kevin told the story of his own first on-call (restarting the wrong production database and taking down order entry for 20 minutes), then raised one piece of feedback: the **Keller & Moss ticket was reopened last week** because Riley closed it when the job completed, not when the customer confirmed. Riley apologized; Kevin said "that's how everybody learns that one" and asked Riley to **add "customer confirmed" to the close checklist**.
 
 On goals, Riley picked a runbook for the automation goal: **replica rebuild**, still manual, which **cost 38 minutes in the February incident** and has an **action item, ACT-121, open since last year**. Kevin called it "a great pick."
 
-Kevin noticed Riley was quiet about the AI pilot. Riley said they wonder whether it's worth learning all this if AI does on-call in a couple of years. Kevin's answer: the pilot can say "this looks like April," but it can't decide whether to wake Praveen or keep Norrland's payroll admin calm at 3 a.m. "That's judgment and relationships, and that's the job." Kevin also invited Riley to **Praveen's new weekly alert review** ("I'd love that") and will **check in midweek, Wednesday (Sep 16)**, "not to supervise."
+Kevin said, "You seem quiet about the AI pilot." Riley said they wonder whether it's worth learning all this if AI does on-call in a couple of years. Kevin's answer: the pilot can say "this looks like April," but it can't decide whether to wake Praveen or keep Norrland's payroll admin calm at 3 a.m. "That's judgment and relationships, and that's the job." Kevin also invited Riley to **Praveen's new weekly alert review** ("I'd love that") and will **check in midweek, Wednesday (Sep 16)**, "not to supervise."
 
 ---
 
@@ -159,6 +159,8 @@ A: Wednesday, Sep 16, midweek during the on-call week.
 - **Could do better: no question about what Riley needs.** Nerves came up in June and again today. Kevin gave support (Praveen, the story, the check-in), but didn't ask "What would make you feel more ready for Monday?" *(suggested)*. This is the same follow-up the Sep 8 summary suggested after Praveen called Riley "ready enough."
 
 - **Could do better: ACT-121 left without a date.** It's a good pick, but it's already been open since last year. A rough target (e.g. a first draft by end of October) *(suggested)* keeps it from repeating that history.
+
+- **How the meeting read:** A short confidence-building 1:1.
 
 - **Pattern worth watching:** ACT-110 (2025) stayed open and April happened. ACT-121 (2025) stayed open and cost 38 minutes in February. Old action items keep appearing in new incidents. That's the "open promises evaporating" concern in Kevin's own Q2 check-in, and it supports the May 5 idea of auditing open RCA action items *(suggested)*. Separately, the Dana alert-hygiene sprint has now gone three meetings with no status.
 

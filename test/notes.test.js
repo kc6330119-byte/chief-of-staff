@@ -725,15 +725,17 @@ describe('the sample', () => {
   // 0.4.0 step 2: the coach's rules are its five Standing rules; the review steps are the review-transcript skill's.
   // 0.4.3: the sample has a sixth, that "today" is the date of its newest summary.
   // 0.5.0: and a seventh, that playbook/ is shared with the team.
+  // 0.6.0: and an eighth, about shared/.
   test('the Agents page reads the coach\'s Standing rules and the skill\'s review steps, nothing it could not read', async () => {
     const site = await startSite();
     try {
       const { cards } = await site.api.agents();
       const coach = cards.find((c) => c.role === 'coach');
       assert.equal(coach.rulesCaption, 'Standing rules');
-      assert.equal(coach.rulesHtml.length, 7);
-      assert.equal(coach.rulesHtml.at(-1), 'playbook/ is shared with the team. Put nothing from a meeting or a note in it, and no name from people.md. The app checks each file there when you save it.');
-      const skill = cards.find((c) => c.role === 'skill');
+      assert.equal(coach.rulesHtml.length, 8);
+      assert.equal(coach.rulesHtml.at(-2), 'playbook/ is shared with the team. Put nothing from a meeting or a note in it, and no name from people.md. The app checks each file there when you save it.');
+      assert.equal(coach.rulesHtml.at(-1), 'shared/ holds notes written to the other person in a meeting. Write one only with the share-notes skill, and put nothing in it from Other Insights, a Manager-only note or notes/notes.json. The app checks each note there when you save it.');
+      const skill = cards.find((c) => c.id === 'review-transcript');
       assert.equal(skill.rulesCaption, 'When Kevin asks you to review a transcript');
       assert.equal(skill.rulesHtml.length, 9);
       assert.deepEqual((await site.api.agents()).warnings, []);

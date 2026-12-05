@@ -8,9 +8,17 @@
 //   review        run  claude "/review-transcript"
 //   agent:<name>  run  claude "Use the <name> agent", only if <name> is [a-z0-9-]+ and .claude/agents/<name>.md is there
 //   open-folder   show the workspace in Finder
+//   share-notes:<name>  run  claude "/share-notes meeting-notes/<name>" (0.6.0), only if <name> is one of the summaries
+//                 the core lists and is made of letters, digits, ".", "-" and "_". This is the one action that carries a
+//                 name from a workspace into a command, so the name is checked three times: the core gives the prompt
+//                 only for such a name (shared::share_notes_prompt), the address must hold the name exactly as it is
+//                 (nothing is decoded, unquoted or trimmed to make it fit), and no command is built from a prompt
+//                 with any other character in it (safe_prompt). For any other name nothing is started and nothing is
+//                 copied, and the page is told that the name can't be passed to Terminal.
 //
-// One more address is caught here and handed on: action:export-playbook, "Export…" on the Playbook page (0.5.0). It
-// starts nothing outside the app and is not one of the actions above: export.rs runs the export check and writes the kit.
+// Two more addresses are caught here and handed on, and neither is one of the actions above. action:export-playbook is
+// "Export…" on the Playbook page (0.5.0): export.rs runs the export check and writes the kit. action:copy-shared-note:<name>
+// is "Copy" on a shared note (0.6.0): copy.rs asks the core for the note's content and puts it on the clipboard.
 //
 // Claude Code starts in a new Terminal window, through osascript. The folder and the command are the script's two
 // arguments, never part of its text. If osascript fails, or the person says no to macOS's question, Terminal is opened
@@ -31,6 +39,8 @@ pub enum Action {
     Review,
     Agent(String),
     OpenFolder,
+    /// The summary's file name, which the core has listed and found fit for a command.
+    ShareNotes(String),
 }
 
 /// The script osascript runs, one line per -e. `argv` is the folder, then the command. A new Terminal window cd's to
@@ -63,6 +73,10 @@ pub const FALLBACK: &str = "Terminal is open in your workspace. The command is c
 pub const ALREADY_SET_UP: &str = "This workspace is already set up\n\nIts CLAUDE.md no longer has the \"Setting up this workspace\" section, which Claude Code removes when the setup is done. Nothing was started.";
 /// The heading of the coach's first-run section, in a new workspace's CLAUDE.md.
 pub const SETUP_SECTION: &str = "## Setting up this workspace";
+/// Before the summary's file name in the address of "Write shared notes in Claude Code".
+pub const SHARE_NOTES: &str = "action:share-notes:";
+/// What the page is told when that name is not one the app will carry into a command.
+pub const NAME_NOT_PASSED: &str = "This summary's file name can't be passed to Terminal, so nothing was started.";
 
 impl Action {
     /// The action an address names: what follows "action:" in it, exactly. None for anything else, and for an agent
@@ -88,7 +102,17 @@ impl Action {
             Action::Review => "review".into(),
             Action::Agent(name) => format!("agent:{name}"),
             Action::OpenFolder => "open-folder".into(),
+            Action::ShareNotes(name) => format!("share-notes:{name}"),
         }
+    }
+
+    /// "Write shared notes in Claude Code" for the summary an address names: what follows "action:share-notes:", exactly
+    /// as it is. `prompt_for` is the core's answer for a name: the prompt, for a summary it lists whose name is fit
+    /// for a command, and nothing for any other. None when the address is not of this kind, or the core gives nothing.
+    pub fn share_notes(address: &str, prompt_for: impl Fn(&str) -> Option<String>) -> Option<Action> {
+        let name = address.strip_prefix(SHARE_NOTES)?;
+        // The core's own prompt must be the one this action would run: the name went in and came out unchanged.
+        (prompt_for(name)? == share_notes_prompt(name)).then(|| Action::ShareNotes(name.to_string()))
     }
 
     /// What Claude Code is started with, or None for an action that doesn't start it.
@@ -98,8 +122,32 @@ impl Action {
             Action::Review => Some("/review-transcript".into()),
             Action::Agent(name) => Some(format!("Use the {name} agent")),
             Action::OpenFolder => None,
+            Action::ShareNotes(name) => Some(share_notes_prompt(name)),
         }
     }
+}
+
+impl Action {
+    /// Whether the name an action carries may go into a command: an agent's is [a-z0-9-]+, and a summary's is made of
+    /// letters, digits, ".", "-" and "_". The actions with no name always are.
+    fn fit(&self) -> bool {
+        match self {
+            Action::Agent(name) => !name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'),
+            Action::ShareNotes(name) => chief_of_staff_core::shared::terminal_safe(name),
+            Action::Setup | Action::Review | Action::OpenFolder => true,
+        }
+    }
+}
+
+fn share_notes_prompt(name: &str) -> String {
+    format!("/share-notes meeting-notes/{name}")
+}
+
+/// Whether a prompt may stand between the double quotes of the command Terminal runs: only letters, digits, spaces and
+/// "/", "-", ".", "_", and never "..". Nothing a shell reads as its own (a quote, "$", a backtick, ";", "&", "|", a
+/// backslash, a line break) is among them, so the prompt is one word of the command whatever it says.
+fn safe_prompt(prompt: &str) -> bool {
+    !prompt.is_empty() && !prompt.contains("..") && prompt.bytes().all(|b| b.is_ascii_alphanumeric() || b" /-._".contains(&b))
 }
 
 /// Everything an action does outside the app.
@@ -148,11 +196,12 @@ fn shell_word(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
 }
 
-/// The command Terminal runs: claude and the prompt, which is only ever one of the fixed prompts above.
-fn command(claude: &Claude, prompt: &str) -> String {
-    debug_assert!(prompt.bytes().all(|b| b.is_ascii_alphanumeric() || b" /-".contains(&b)), "{prompt}");
+/// The command Terminal runs: claude and the prompt, which is one of the fixed prompts above or the share-notes prompt
+/// with a summary's file name in it. None for a prompt that is not safe between the quotes: no command is built.
+fn command(claude: &Claude, prompt: &str) -> Option<String> {
+    if !safe_prompt(prompt) { return None; }
     let program = if claude.on_path { "claude".to_string() } else { shell_word(&claude.path.to_string_lossy()) };
-    format!("{program} \"{prompt}\"")
+    Some(format!("{program} \"{prompt}\""))
 }
 
 /// Whether the workspace at `folder` is still to be set up: its CLAUDE.md has the "Setting up this workspace" section.
@@ -177,11 +226,13 @@ fn launch(action: &Action, folder: &Path, sys: &dyn System) {
         if let Err(e) = sys.reveal(folder) { sys.tell(&format!("The workspace could not be shown in Finder: {e}")); }
         return;
     };
+    // Before anything is looked for or started: a name or a prompt that can't stand in the command starts nothing.
+    if !action.fit() || !safe_prompt(&prompt) { return; }
     let Some(claude) = find_claude(sys) else {
         if sys.ask(NOT_INSTALLED, OPEN_INSTALL_PAGE) { sys.open_url(INSTALL_PAGE); }
         return;
     };
-    let command = command(&claude, &prompt);
+    let Some(command) = command(&claude, &prompt) else { return };
     if sys.osascript(TERMINAL_SCRIPT, folder, &command).is_ok() { return; }
     // macOS said no, or osascript failed: Terminal in the folder, and the command to paste.
     match (sys.open_terminal(folder), sys.copy(&command)) {
@@ -204,8 +255,21 @@ pub fn requested(app: &AppHandle, url: &Url) {
         crate::export::start(app);
         return;
     }
-    let folder = app.state::<State>().core.read().unwrap().as_ref().map(|c| c.workspace().root().to_path_buf());
-    match folder.as_deref().and_then(|f| Action::parse(url.as_str(), f)) {
+    if let Some(name) = crate::copy::named(url.as_str()) {
+        crate::copy::start(app, name);
+        return;
+    }
+    let core = app.state::<State>().core.read().unwrap().clone();
+    let folder = core.as_ref().map(|c| c.workspace().root().to_path_buf());
+    let action = if url.as_str().starts_with(SHARE_NOTES) {
+        let action = core.as_ref().and_then(|c| Action::share_notes(url.as_str(), |name| c.share_notes_prompt(name).ok().flatten()));
+        // The page says why nothing happened: the name is not one the app carries into a command.
+        if action.is_none() { crate::copy::say(app, false, NAME_NOT_PASSED); }
+        action
+    } else {
+        folder.as_deref().and_then(|f| Action::parse(url.as_str(), f))
+    };
+    match action {
         Some(action) => start(app, action, folder.unwrap()),
         None => {
             #[cfg(feature = "probe")]
@@ -437,6 +501,93 @@ mod tests {
         assert_eq!(EXPORT_PLAYBOOK, "action:export-playbook");
         for address in [EXPORT_PLAYBOOK, "action:export-playbook?skip-check=1", "action:export-playbook/force", "action:export"] {
             assert_eq!(Action::parse(address, &ws), None, "{address:?}");
+        }
+    }
+
+    /// A scratch workspace whose meeting-notes/ holds a summary under each of `names`, and the core for it.
+    fn with_summaries(name: &str, names: &[&str]) -> (PathBuf, chief_of_staff_core::Core) {
+        let dir = scratch(name);
+        fs::create_dir_all(dir.join("meeting-notes")).unwrap();
+        for n in names { fs::write(dir.join("meeting-notes").join(n), "# A meeting | October 20, 2026\n").unwrap(); }
+        let core = chief_of_staff_core::Core::new(chief_of_staff_core::Workspace::new(&dir), chief_of_staff_core::Policy::app_scheme(crate::ORIGIN), |_| {});
+        (dir, core)
+    }
+
+    /// Summaries whose names must never reach Terminal: a space, a quote of each kind, a semicolon, "$(", a backtick
+    /// and "..", and a few more a shell or a path would read as its own.
+    const UNSAFE_NAMES: [&str; 14] = ["2026-10-20 kevin sam.md", "kevin's.md", "say \"hi\".md", "a;touch x.md", "$(touch x).md", "`touch x`.md", "a..b.md",
+        "..md", "a&b.md", "a|b.md", "a>b.md", "caf\u{e9}.md", "a\\b.md", "tab\there.md"];
+
+    #[test]
+    fn share_notes_starts_claude_code_with_the_summarys_name() {
+        let (dir, core) = with_summaries("share", &["2026-09-08_kevin-praveen_1on1.md", "Notes.2026_10-20.md"]);
+        let ask = |address: &str| Action::share_notes(address, |name| core.share_notes_prompt(name).unwrap());
+        for name in ["2026-09-08_kevin-praveen_1on1.md", "Notes.2026_10-20.md"] {
+            let action = ask(&format!("action:share-notes:{name}"));
+            assert_eq!(action, Some(Action::ShareNotes(name.into())), "{name}");
+            assert_eq!(action.as_ref().unwrap().name(), format!("share-notes:{name}"));
+            let command = format!(r#"claude "/share-notes meeting-notes/{name}""#);
+            assert_eq!(performed(&action.unwrap(), &dir, &found()), [json!({ "osascript": { "script": TERMINAL_SCRIPT, "args": [dir, command] } })], "{name}");
+        }
+        // The other way in, when macOS says no to osascript: Terminal in the folder, and the same command copied.
+        let refused = Recorder { osascript_ok: false, ..found() };
+        let steps = performed(&Action::ShareNotes("2026-09-08_kevin-praveen_1on1.md".into()), &dir, &refused);
+        assert_eq!(steps[2], json!({ "copy": r#"claude "/share-notes meeting-notes/2026-09-08_kevin-praveen_1on1.md""# }));
+        // The address is not one of the four, so the list's own parser never makes it.
+        assert_eq!(Action::parse("action:share-notes:2026-09-08_kevin-praveen_1on1.md", &dir), None);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn share_notes_needs_a_summary_the_core_lists() {
+        let (dir, core) = with_summaries("share-listed", &["2026-09-08_kevin-praveen_1on1.md"]);
+        fs::create_dir_all(dir.join("shared")).unwrap();
+        fs::write(dir.join("shared/a-note.md"), "# A note\n").unwrap();
+        fs::write(dir.join("meeting-notes/not-a-summary.txt"), "").unwrap();
+        fs::create_dir_all(dir.join("meeting-notes/a-folder.md")).unwrap();
+        fs::write(dir.join("CLAUDE.md"), "").unwrap();
+        let ask = |address: &str| Action::share_notes(address, |name| core.share_notes_prompt(name).unwrap());
+        for address in ["action:share-notes:", "action:share-notes:nope.md", "action:share-notes:2026-09-08_kevin-praveen_1on1", "action:share-notes:a-note.md",
+            "action:share-notes:not-a-summary.txt", "action:share-notes:a-folder.md", "action:share-notes:CLAUDE.md", "action:share-notes:2026-09-08_KEVIN-praveen_1on1.md",
+            "action:share-notes:meeting-notes/2026-09-08_kevin-praveen_1on1.md", "action:share-notes:2026-09-08_kevin-praveen_1on1.md ",
+            "action:share-notes:2026-09-08_kevin-praveen_1on1.md?x=1", "action:share-notes:2026-09-08_kevin-praveen_1on1.md#x",
+            "action:share-notes:2026-09-08_kevin%2Dpraveen_1on1.md", "action:share-note:2026-09-08_kevin-praveen_1on1.md",
+            "share-notes:2026-09-08_kevin-praveen_1on1.md", "action:share-notes:2026-09-08_kevin-praveen_1on1.md\n"] {
+            assert_eq!(ask(address), None, "{address:?}");
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_summary_whose_name_is_not_fit_for_a_command_starts_nothing_and_copies_nothing() {
+        // Each of these is a summary the core lists, so it is the name alone that keeps it out.
+        let (dir, core) = with_summaries("share-unsafe", &UNSAFE_NAMES);
+        let listed = chief_of_staff_core::meetings::summary_files(core.workspace()).unwrap();
+        for name in UNSAFE_NAMES {
+            assert!(listed.iter().any(|f| f == name), "{name:?} is a summary");
+            assert!(!chief_of_staff_core::shared::terminal_safe(name), "{name:?}");
+            assert_eq!(core.share_notes_prompt(name).unwrap(), None, "{name:?}");
+            assert_eq!(Action::share_notes(&format!("action:share-notes:{name}"), |n| core.share_notes_prompt(n).unwrap()), None, "{name:?}");
+            // Even were the action made some other way, nothing is looked for, started, copied or said.
+            for sys in [found(), Recorder { osascript_ok: false, ..found() }, Recorder::new()] {
+                assert_eq!(performed(&Action::ShareNotes(name.into()), &dir, &sys), Vec::<serde_json::Value>::new(), "{name:?}");
+            }
+        }
+        // A core that answered for such a name would still start nothing: the prompt must be the one the name makes.
+        assert_eq!(Action::share_notes("action:share-notes:a b.md", |_| Some("/share-notes meeting-notes/ab.md".into())), None);
+        assert_eq!(performed(&Action::ShareNotes("a b.md".into()), &dir, &found()), Vec::<serde_json::Value>::new());
+        assert_eq!(NAME_NOT_PASSED, "This summary's file name can't be passed to Terminal, so nothing was started.");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn only_letters_digits_and_five_marks_may_stand_in_the_command() {
+        for prompt in ["Set up my workspace", "/review-transcript", "Use the risk-radar agent", "/share-notes meeting-notes/2026-09-08_kevin-praveen_1on1.md"] {
+            assert!(safe_prompt(prompt), "{prompt}");
+        }
+        for prompt in ["", "a\"b", "a'b", "a;b", "$(a)", "a`b`", "a..b", "a$b", "a&b", "a|b", "a\\b", "a\nb", "a>b", "a*b", "a~b", "a!b", "caf\u{e9}"] {
+            assert!(!safe_prompt(prompt), "{prompt:?}");
+            assert_eq!(command(&Claude { path: "/usr/local/bin/claude".into(), on_path: true }, prompt), None, "{prompt:?}");
         }
     }
 

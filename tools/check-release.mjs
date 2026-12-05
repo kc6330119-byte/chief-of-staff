@@ -120,8 +120,8 @@ try {
   const minOs = read('LSMinimumSystemVersion');
   check(`the minimum macOS version is ${CONF.bundle.macOS.minimumSystemVersion}`, minOs === CONF.bundle.macOS.minimumSystemVersion, minOs);
   const version = read('CFBundleShortVersionString');
-  check(`Info.plist's version is 0.5.0 (CFBundleShortVersionString), as in tauri.conf.json and package.json`,
-    version === '0.5.0' && CONF.version === '0.5.0' && PKG.version === '0.5.0', `${version}; tauri.conf.json ${CONF.version}; package.json ${PKG.version}`);
+  check(`Info.plist's version is 0.6.0 (CFBundleShortVersionString), as in tauri.conf.json and package.json`,
+    version === '0.6.0' && CONF.version === '0.6.0' && PKG.version === '0.6.0', `${version}; tauri.conf.json ${CONF.version}; package.json ${PKG.version}`);
 
   // 7. The sample inside: the three book-notes files are placeholders, there is no board.json or notes file, and its
   //    ledger is the repository's (0.3.0).
@@ -217,7 +217,7 @@ try {
   }
 
   // 12b. The starter playbook (0.5.0): the bundled sample and starter each have playbook/ with its five files, as in the
-  //      repository, and the check-summary.sh that hands a save under playbook/ to the app.
+  //      repository, and the check-summary.sh that hands a save under playbook/ (and, 0.6.0, shared/) to the app.
   const PLAYBOOK_FILES = ['CHANGELOG.md', 'hooks/block-destructive.sh', 'rules.md', 'skills/handover-note/SKILL.md', 'skills/incident-summary/SKILL.md'];
   for (const [name, shipped] of [['sample', sample], ['starter', starter]]) {
     check(`the ${name} has the starter playbook: playbook/ with its rules, two skills, one guardrail and changelog, as in the repository, and nothing else there`, () => {
@@ -228,11 +228,39 @@ try {
         || !fs.readFileSync(path.join(shipped, 'playbook', rel)).equals(fs.readFileSync(path.join(REPO, `${name}-workspace`, 'playbook', rel))));
       return [found.sort().join() === PLAYBOOK_FILES.join() && differ.length === 0, `found ${found.sort().join(', ')}${differ.length ? `; differ: ${differ.join(', ')}` : ''}`];
     });
-    check(`the ${name}'s check-summary.sh is the updated one: a save under playbook/ goes to the app as one under meeting-notes/ does`, () => {
+    check(`the ${name}'s check-summary.sh is the updated one: a save under playbook/ or shared/ goes to the app as one under meeting-notes/ does`, () => {
       const text = fs.readFileSync(path.join(shipped, '.claude', 'hooks', 'check-summary.sh'), 'utf8');
-      return [text.includes('\n  */meeting-notes/* | */playbook/*) ;;\n') && text === fs.readFileSync(path.join(REPO, `${name}-workspace`, '.claude', 'hooks', 'check-summary.sh'), 'utf8')];
+      return [text.includes('\n  */meeting-notes/* | */playbook/* | */shared/*) ;;\n') && text === fs.readFileSync(path.join(REPO, `${name}-workspace`, '.claude', 'hooks', 'check-summary.sh'), 'utf8')];
     });
   }
+
+  // 12c. Shared notes (0.6.0): the share-notes and learn-my-voice skills in the bundled sample and starter, as in the
+  //      repository; the sample's second transcript, its voice page and its one shared note; and a starter with no
+  //      voice page and no shared notes.
+  const NEW_SKILLS = ['learn-my-voice', 'share-notes'];
+  for (const [name, shipped] of [['sample', sample], ['starter', starter]]) {
+    const source = path.join(REPO, `${name}-workspace`);
+    check(`the ${name} has three skills: learn-my-voice, review-transcript and share-notes, the two new ones as in the repository`, () => {
+      const found = fs.readdirSync(path.join(shipped, '.claude', 'skills')).sort();
+      const differ = NEW_SKILLS.filter((s) => fs.readdirSync(path.join(shipped, '.claude', 'skills', s)).join() !== 'SKILL.md'
+        || !fs.readFileSync(path.join(shipped, '.claude', 'skills', s, 'SKILL.md')).equals(fs.readFileSync(path.join(source, '.claude', 'skills', s, 'SKILL.md'))));
+      return [found.join() === 'learn-my-voice,review-transcript,share-notes' && differ.length === 0, `${found.join(', ')}${differ.length ? `; differ: ${differ.join(', ')}` : ''}`];
+    });
+    check(`the ${name}'s CLAUDE.md has the standing rule about shared/, as in the repository`, () => {
+      const text = fs.readFileSync(path.join(shipped, 'CLAUDE.md'), 'utf8');
+      return [/^\d\. shared\/ holds notes written to the other person in a meeting\./m.test(text) && text === fs.readFileSync(path.join(source, 'CLAUDE.md'), 'utf8')];
+    });
+  }
+  const SAMPLE_NOTE = 'shared/2026-09-08_kevin-praveen_1on1.md';
+  const SECOND_TRANSCRIPT = 'transcripts/Praveen 1-1 - 20260922.txt';
+  check(`the sample has ${SECOND_TRANSCRIPT}, templates/voice.md and ${SAMPLE_NOTE}, each as in the repository, and nothing else in shared/`, () => {
+    const differ = [SECOND_TRANSCRIPT, 'templates/voice.md', SAMPLE_NOTE]
+      .filter((rel) => !fs.existsSync(path.join(sample, rel)) || !fs.readFileSync(path.join(sample, rel)).equals(fs.readFileSync(path.join(REPO, 'sample-workspace', rel))));
+    const inShared = fs.readdirSync(path.join(sample, 'shared')).join();
+    return [differ.length === 0 && inShared === path.basename(SAMPLE_NOTE) && fs.readdirSync(path.join(sample, 'transcripts')).length === 2, [...differ, `shared/: ${inShared}`].join(', ')];
+  });
+  check('the starter has no shared/ folder and no templates/voice.md',
+    () => !fs.existsSync(path.join(starter, 'shared')) && fs.readdirSync(path.join(starter, 'templates')).join() === 'meeting-summary-template.md');
 
   // 13. The notarized app's check (0.4.0 step 1's check, on the release build): a copy of the app quarantined as a
   //     download is, run with --check on its own bundled sample. It must print "Nothing could not be read" and exit 0,
@@ -274,7 +302,7 @@ try {
   // 15. The command line (0.4.1) on the release app: --help and --version print and exit 0, --bogus prints the help on
   //     stderr and exits 2. Each ends by itself with no window and no Gatekeeper prompt, and writes nothing in an
   //     empty home folder.
-  const VERSION_LINE = `${CONF.productName} 0.5.0\n`;
+  const VERSION_LINE = `${CONF.productName} 0.6.0\n`;
   const cliHome = path.join(REPO, 'target', 'dist', 'check-cli-home');
   const cli = async (args) => {
     fs.rmSync(cliHome, { recursive: true, force: true });
@@ -296,6 +324,10 @@ try {
     const bogus = await cli(['--bogus']);
     check('the release app with --bogus exits 2 and prints "Unknown option: --bogus" and the help, opening no window',
       bogus.code === 2 && bogus.stdout === '' && bogus.stderr === `Unknown option: --bogus\n\n${help.stdout}` && quiet(bogus), about(bogus));
+    // 17b. The shared notes' check from the command line (0.6.0), on the bundled sample's one note.
+    const sharedCheck = await cli(['--check', sample, '--file', SAMPLE_NOTE]);
+    check(`the release app with --check <its sample> --file ${SAMPLE_NOTE} exits 0 and prints "Ready to share" and the colleagues the note names, opening no window`,
+      sharedCheck.code === 0 && /^Ready to share\nListed, not blocking: it names 3 colleagues who were not in the meeting: [^\n]+\n$/.test(sharedCheck.stdout) && sharedCheck.stderr === '' && quiet(sharedCheck), about(sharedCheck));
     // 18. The team playbook's export check from the command line (0.5.0), on the app's own bundled workspaces.
     const playbookCheck = await cli(['--check', sample, '--playbook']);
     check('the release app with --check <bundled sample> --playbook exits 0 and prints "Ready to export", opening no window',

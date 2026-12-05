@@ -44,7 +44,7 @@ This section is for the first run only. When the manager types "Set up my worksp
    are called.
 2. Write people.md from the answers: the header row, the manager's own row marked "me",
    then one row per person, with names spelled exactly as given.
-3. In this file, in every agent in .claude/agents/ and in the review-transcript skill in
+3. In this file, in every agent in .claude/agents/ and in every skill in
    .claude/skills/, replace "the manager" with the manager's first name where it names
    them, keeping the grammar right, and set "Last reviewed:" to today's date, written
    YYYY-MM-DD. Put the company name in templates/meeting-summary-template.md in place of
@@ -183,11 +183,11 @@ describe('the app on a copy of the starter', () => {
     assert.doesNotMatch(site.output(), /could not read/i);
   });
 
-  test('is not the sample: no demo badge, no meetings, the coach, five agents and the skill on the Agents page', async () => {
+  test('is not the sample: no demo badge, no meetings, the coach, five agents and the three skills on the Agents page', async () => {
     assert.equal((await site.api.config()).demo, false);
     assert.deepEqual(await site.api.meetings(), []);
     const { cards } = await site.api.agents();
-    assert.deepEqual(cards.map((c) => c.name), ['Coach', 'Blind spot check', 'Commitment tracker', 'Negotiation prep', 'One on one prep', 'Risk radar', 'Review transcript']);
+    assert.deepEqual(cards.map((c) => c.name), ['Coach', 'Blind spot check', 'Commitment tracker', 'Negotiation prep', 'One on one prep', 'Risk radar', 'Learn my voice', 'Review transcript', 'Share notes']);
   });
 
   test('"Rules learned" shows an empty log, not a missing-file notice, and an entry added there is saved', async () => {

@@ -11,13 +11,11 @@
 
 ## Executive Summary
 
-A very short 1:1 (2m 21s, cut off by Kevin's hard stop for the ops review) with a tired senior engineer. Praveen came off a primary on-call week with **14 pages, 11 of them non-actionable**: PingPost flapping on the web login health check and Core Platform disk warnings that clear themselves in about five minutes. He was up at **3 a.m. three nights in a row** for alerts that fixed themselves. He is also covering some of **Marco's shifts** since Marco moved teams.
+A very short 1:1 (2m 21s, cut off by Kevin's hard stop for the ops review). Praveen came off a primary on-call week with **14 pages, 11 of them non-actionable**: PingPost flapping on the web login health check and Core Platform disk warnings that clear themselves in about five minutes. He was up at **3 a.m. three nights in a row** for alerts that fixed themselves. He is also covering some of **Marco's shifts** since Marco moved teams.
 
-This is the **third time Praveen's workload has come up**: Sam called him "slammed" on May 5, Praveen said on-call load was too high and most pages weren't actionable in his June 30 Q2 check-in, and he said it again today.
+Kevin said he'll **ask Dana for a two-week alert-hygiene sprint** (PingPost thresholds, disk warnings, the whole list). Praveen called that "good." Kevin pitched the detection pilot while Praveen was still describing the pain. Praveen pushed back ("The pilot is going to page us more, not less"). Kevin then asked him to take on **three things**: evaluate the pilot, **mentor Riley through on-call certification**, and pair with Sam on scheduler internals. The last one turned out to be already happening. Praveen and Sam have done **two sessions**, at Sam's request, which Kevin didn't know.
 
-Kevin offered one real piece of relief: he'll **ask Dana for a two-week alert-hygiene sprint** (PingPost thresholds, disk warnings, the whole list). Praveen called that "good." The rest of the meeting went the other way. Kevin pitched the detection pilot while Praveen was still describing the pain. Praveen pushed back ("The pilot is going to page us more, not less"). Kevin then asked him to take on **three things**: evaluate the pilot, **mentor Riley through on-call certification**, and pair with Sam on scheduler internals. The last one turned out to be already happening. Praveen and Sam have done **two sessions**, at Sam's request, which Kevin didn't know. That closes Kevin's May 5 action to "ask Praveen" (open 12 weeks).
-
-Praveen's answers got shorter as the meeting went on ("Sure. Okay." / "I can do that." / "No. It's fine."). He agreed to everything but didn't sound bought in. Nothing came off his plate today.
+Praveen's replies included "Sure. Okay.", "I can do that." and "No. It's fine."
 
 ---
 
@@ -144,6 +142,12 @@ A: When Kevin asked "Anything I can unblock?" at the end, Praveen said "No. It's
 
 - **Could do better: the May 5 promise went stale.** Kevin committed on May 5 to ask Praveen about pairing with Sam "this week." He asked 12 weeks later, after Sam and Praveen had already set it up themselves. The outcome was fine because the team took initiative. But it's the "open promises evaporating" pattern from Kevin's own Q2 check-in, on a small scale. Close the May 5 item and credit Sam for starting it.
   - *Leadership lens (Carnegie, Part 3 #3: "If you are wrong, admit it quickly and emphatically"):* a quick "I meant to ask you in May, glad you two got there first" builds trust.
+
+- **Compared with earlier meetings:** This is the **third time Praveen's workload has come up**: Sam called him "slammed" on May 5, Praveen said on-call load was too high and most pages weren't actionable in his June 30 Q2 check-in, and he said it again today.
+
+- **How Praveen came across:** Praveen's answers got shorter as the meeting went on. He agreed to everything but didn't sound bought in.
+
+- **How the meeting read:** Kevin offered one real piece of relief. The rest of the meeting went the other way.
 
 - **Pattern worth watching:** Praveen is the go-to person for the scheduler, alert triage, pilot evaluation, Riley's certification and Sam's growth, while also covering Marco's shifts. That's a single point of failure for the team and a retention risk. If the hygiene sprint isn't approved or dated soon, Praveen's third report of the same concern won't have led to any change.
 

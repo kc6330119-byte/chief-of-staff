@@ -109,8 +109,9 @@ describe('agents', () => {
     const agentFiles = fs.readdirSync(path.join(site.root, '.claude', 'agents')).filter((f) => f.endsWith('.md'));
     const skills = fs.readdirSync(path.join(site.root, '.claude', 'skills'));
     assert.equal(cards.length, 1 + agentFiles.length + skills.length);
-    // The coach and five agents (step 10: the three from extras/ joined the sample), then the skill (0.4.0 step 2).
-    assert.deepEqual(cards.map((c) => c.name), ['Coach', 'Blind spot check', 'Commitment tracker', 'Negotiation prep', 'One on one prep', 'Risk radar', 'Review transcript']);
+    // The coach and five agents (step 10: the three from extras/ joined the sample), then the skills in name order:
+    // review-transcript (0.4.0 step 2), and learn-my-voice and share-notes (0.6.0).
+    assert.deepEqual(cards.map((c) => c.name), ['Coach', 'Blind spot check', 'Commitment tracker', 'Negotiation prep', 'One on one prep', 'Risk radar', 'Learn my voice', 'Review transcript', 'Share notes']);
     for (const c of cards) {
       assert.ok(c.purposeHtml && c.sourcesHtml && c.lastReviewed && c.rulesHtml.length, `${c.name} has every field`);
     }

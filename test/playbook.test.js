@@ -292,17 +292,88 @@ describe('a workspace with no playbook', () => {
   // What 0.5.0 adds, and what it changed on purpose: Help has new sections (help.md), covered by test/help.test.js.
   const ADDED = ['/api/playbook'];
   const CHANGED = ['/api/help'];
+  // 0.6.0, before packaging: the sample's six summaries were brought to the review-transcript skill's Executive
+  // Summary rule, four of them first and May 5 and September 10 after. Sentences moved inside each file, from the Executive Summary to Other Insights or out as a copy of
+  // what an Open Items row already said; no table row changed. So the six meetings' own pages changed, with and
+  // without the private notes, and no other answer did: Today, the Board, People and the Meetings list are as in 0.4.3.
+  const REWRITTEN = ['2026-05-05_kevin-sam_1on1.md', '2026-07-28_kevin-praveen_1on1.md', '2026-09-08_kevin-praveen_1on1.md', '2026-09-10_kevin-riley_1on1.md', '2026-09-15_kevin-sam_1on1.md', '2026-09-22_dana-kevin_1on1.md'];
+  const rewritten = (key, p) => key === 'sample' && REWRITTEN.some((f) => p === `/api/meeting?file=${f}` || p === `/api/meeting?file=${f}&private=1`);
   // Step 3 changed one more answer, in one card: the coach's, on /api/agents, shows CLAUDE.md's Sources line, which
   // gained playbook/, and its Standing rules, which gained one. Taken back out of the answer's text, in those three
   // places and nowhere else, they leave 0.4.3's answer, byte for byte.
   const AGENTS = '/api/agents';
   const RULE = ',"playbook/ is shared with the team. Put nothing from a meeting or a note in it, and no name from people.md. The app checks each file there when you save it."';
   const SOURCE = ', notes/notes.json, playbook/"';
-  const coachAsIn043 = (answer) => {
+  // 0.6.0 step 3 changed the same answer in two more ways: the coach's Standing rules gained the rule about shared/,
+  // right after the playbook's, and the workspace has two more skills, learn-my-voice and share-notes, each with a
+  // card of its own. Taken back out of the answer's text, the rule and the two cards whole, they leave 0.5.0's answer,
+  // and with the playbook's changes taken out too, 0.4.3's, byte for byte: no other card changed, but for the
+  // review-transcript skill's review date (below).
+  const SHARED_RULE = ',"shared/ holds notes written to the other person in a meeting. Write one only with the share-notes skill, and put nothing in it from Other Insights, a Manager-only note or notes/notes.json. The app checks each note there when you save it."';
+  const NEW_SKILLS = ['learn-my-voice', 'share-notes'];
+  const agentsAsIn050 = (answer) => {
+    assert.equal(answer.split(RULE + SHARED_RULE).length, 2, 'the rule about shared/, once, after the playbook\'s');
+    let out = answer.replace(SHARED_RULE, '');
+    const cards = JSON.parse(answer.slice(answer.indexOf(' ') + 1)).cards;
+    assert.deepEqual(cards.filter((c) => c.role === 'skill').map((c) => c.id), ['learn-my-voice', 'review-transcript', 'share-notes']);
+    for (const id of NEW_SKILLS) {
+      const card = `,${JSON.stringify(cards.find((c) => c.id === id))}`;
+      assert.equal(out.split(card).length, 2, `the ${id} card, once`);
+      out = out.replace(card, '');
+    }
+    for (const word of ['share-notes', 'learn-my-voice', 'voice.md']) assert.equal(out.includes(word), false, `${word} is nowhere else in the answer`);
+    return out;
+  };
+  // The fixes from 0.6.0's rehearsal changed the same answer in one more place: the review-transcript skill gained its
+  // Executive Summary section, which is not among the rules its card shows, and with it a new "Last reviewed" date.
+  // The card's date and the days counted from it, put back as they were (the sample counts to its own date, so 0 both
+  // ways; the starter counts to the test's today, October 24), leave the card as 0.4.3 gave it.
+  const reviewedAsIn043 = (answer, key) => {
+    const days = key === 'sample' ? ['0', '0'] : ['-41', '-28'];
+    const now = `"lastReviewed":"2026-12-04","lastReviewedText":"2026-12-04","daysSince":${days[0]},`;
+    assert.equal(answer.split(now).length, 2, 'the review-transcript card\'s review date, once');
+    assert.equal(answer.includes('2026-12-04') && answer.split('2026-12-04').length === 3, true, 'and that date nowhere else');
+    return answer.replace(now, `"lastReviewed":"2026-11-21","lastReviewedText":"2026-11-21","daysSince":${days[1]},`);
+  };
+  const coachAsIn043 = (answer060, key) => {
+    const answer = reviewedAsIn043(agentsAsIn050(answer060), key);
     assert.equal(answer.split(RULE).length, 2, 'the new rule, once');
     assert.equal(answer.split(SOURCE).length, 3, 'playbook/ at the end of "sources" and of "sourcesHtml"');
     assert.equal(answer.split('playbook').length, 4, 'and nowhere else in the answer');
     return answer.replace(RULE, '').split(SOURCE).join(', notes/notes.json"');
+  };
+
+  // 0.6.0 step 2 changed the Meetings answers, in one way: each summary in /api/meetings has its line about a shared
+  // note and the answer lists the notes that name no summary, and /api/meeting has the Shared note block. The starter
+  // has no shared/ folder. The sample has one note since step 3, for September 8, and it is ready: that summary's line
+  // is "Shared note: ready" and its block holds the note; every other line is "No shared note" and every other block
+  // is empty. Taken back out of the answer's text, in those places and nowhere else, they leave 0.4.3's answer, byte
+  // for byte.
+  const NO_NOTE = ',"shared":{"state":"none","notes":0,"found":0,"text":"No shared note"}';
+  const READY_NOTE = ',"shared":{"state":"ready","notes":1,"found":0,"text":"Shared note: ready"}';
+  const NONE_UNMATCHED = '"sharedUnmatched":[],';
+  const EMPTY_BLOCK = ',"shared":{"notes":[],"canStart":true}';
+  const SEP8 = '2026-09-08_kevin-praveen_1on1.md';
+  const SEP8_BLOCK = `,"shared":{"notes":[{"name":"${SEP8}","file":"shared/${SEP8}","for":"Praveen Iyer","ready":true,"found":0,"findings":[],"colleagues":[{"name":"Dana Whitfield","lines":1},{"name":"Sam Torres","lines":1},{"name":"Riley Brooks","lines":6}]}],"canStart":true}`;
+  const meetingsAsIn043 = (answer, key) => {
+    const meetings = JSON.parse(answer.slice(answer.indexOf(' ') + 1)).meetings;
+    const ready = key === 'sample' ? 1 : 0;
+    assert.equal(meetings.length, key === 'sample' ? 6 : 0);
+    assert.equal(answer.split(NO_NOTE).length - 1, meetings.length - ready, 'one line for each summary with no note');
+    assert.equal(answer.split(READY_NOTE).length - 1, ready, 'and one for the sample\'s summary with a note');
+    assert.deepEqual(meetings.filter((m) => m.shared.state !== 'none').map((m) => m.file), ready ? [SEP8] : []);
+    assert.equal(answer.split(NONE_UNMATCHED).length, 2, 'the notes that name no summary, once');
+    // "shared" stands twice in each "No shared note" line (its key, and the text), once in the ready line (its key)
+    // and once in the list's key.
+    assert.equal(answer.split('shared').length - 1, (meetings.length - ready) * 2 + ready + 1, 'and nowhere else in the answer');
+    return answer.split(NO_NOTE).join('').replace(READY_NOTE, '').replace(NONE_UNMATCHED, '');
+  };
+  const meetingAsIn043 = (answer, p) => {
+    // With or without "&private=1", the block is the same: it holds nothing of the summary.
+    const block = p.includes(encodeURIComponent(SEP8)) ? SEP8_BLOCK : EMPTY_BLOCK;
+    assert.equal(answer.endsWith(`${block}}`), true, `the block, last in the answer: ${p}`);
+    assert.equal(answer.split(',"shared":').length, 2, 'once');
+    return `${answer.slice(0, -block.length - 1)}}`;
   };
 
   for (const [name, shipped] of [['the sample', { demo: true, prepare: sampleAsShipped }], ['the starter', { demo: false, prepare: starter }]]) {
@@ -320,14 +391,18 @@ describe('a workspace with no playbook', () => {
 
     // As shipped, with its playbook/, and again without it: the folder changes no answer but /api/playbook.
     for (const [how, opts] of [['as shipped', shipped], ['without its playbook/', options]]) {
-      test(`${name}, ${how}: every answer 0.4.3 gave is byte-identical, apart from the new /api/playbook, Help's new sections and, on /api/agents, the coach's Sources and its new rule`, async () => {
+      test(`${name}, ${how}: every answer 0.4.3 gave is byte-identical, apart from the new /api/playbook, Help's new sections, on /api/agents the coach's Sources, its two new rules and the two new skills' cards, and on the Meetings answers what they say of shared notes`, async () => {
         await withSite({ ...opts, today: GOLDEN.today }, async (site) => {
           const now = await everyAnswer(site);
           assert.deepEqual(Object.keys(now).filter((p) => !ADDED.includes(p)), Object.keys(GOLDEN[key]));
           for (const p of ADDED) assert.equal(p in now, true, p);
+          assert.equal(Object.keys(GOLDEN[key]).filter((p) => rewritten(key, p)).length, key === 'sample' ? 12 : 0);
           for (const [p, hash] of Object.entries(GOLDEN[key])) {
             if (CHANGED.includes(p)) assert.notEqual(sha(now[p]), hash, `${p} changed in this step`);
-            else if (p === AGENTS) assert.equal(sha(coachAsIn043(now[p])), hash, `${p}, with the coach's Sources and rules as they were`);
+            else if (rewritten(key, p)) assert.notEqual(sha(meetingAsIn043(now[p], p)), hash, `${p}: its summary's Executive Summary was rewritten`);
+            else if (p === AGENTS) assert.equal(sha(coachAsIn043(now[p], key)), hash, `${p}, with the coach's Sources and rules and the review-transcript skill's review date as they were, and without the two new skills' cards`);
+            else if (p === '/api/meetings') assert.equal(sha(meetingsAsIn043(now[p], key)), hash, `${p}, without what it says of shared notes`);
+            else if (p.startsWith('/api/meeting?')) assert.equal(sha(meetingAsIn043(now[p], p)), hash, `${p}, without its Shared note block`);
             else assert.equal(sha(now[p]), hash, p);
           }
         });

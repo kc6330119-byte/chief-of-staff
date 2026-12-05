@@ -11,15 +11,13 @@
 
 ## Executive Summary
 
-A short, high-energy 1:1 in which Sam moved from learning to owning. The **scheduler pairing with Praveen is finished: five sessions**, and Sam can now explain the April deadlock end to end ("Failover, lock table, why nothing timed out"). In May, Sam described reading runbooks "like a tourist." Kevin remembered the phrase and pointed out how much has changed.
+A short 1:1 about the scheduler pairing, the fix behind the April 21 incident, a goal metric and a post-incident review. The **scheduler pairing with Praveen is finished: five sessions**, and Sam can now explain the April deadlock end to end ("Failover, lock table, why nothing timed out"). Kevin said, "That's a big change from 'reading runbooks like a tourist.'" Sam: "Ha. You remember that."
 
 Sam then took on the fix behind the April 21 incident. Last week Sam **asked the RCA wiki which action items were never finished**, and **ACT-110** (open since 2025) came up again, along with its April duplicate **ACT-160**. Sam will **merge ACT-160 into ACT-110, close the duplicate, and ship the fix**: route **ProcWatch heartbeat alerts on the scheduler to page the scheduler on-call**. Sam called it "one routing rule" and said "It felt personal, honestly." It's a production alerting change, so it needs change approval. **Kevin will sponsor it at the change board on Sep 29.** Kevin called it "a leadership move, not just a ticket."
 
 Sam brought a goal metric: **median time to acknowledge on Harborline Pay pages dropped from about 9 minutes in June to 4 minutes last month (August)**. That's under the goal's 5-minute target. Sam credited the runbook cleanup and scheduler knowledge. Kevin said they'll **log it against the on-call goal today, with dates**.
 
 Kevin asked permission, then gave feedback on the **web login post-incident review Sam ran**. It was clear, calm and blameless. Next time, when someone asks a question like "why didn't the health check catch it?", **ask the room first** so Riley (or someone else) gets to find the answer. Sam agreed ("I do that"). Finally, Sam asked whether the pilot will page in shadow mode. Kevin said **no**: it makes its calls quietly for comparison over a few weeks.
-
-One thing wasn't raised: the fix won't land before Sep 29 at the earliest, and **Riley is primary on call this week** (week of Sep 14). Kevin reassured Riley on Sep 10 that "Sam's fixing it."
 
 ---
 
@@ -159,6 +157,8 @@ A: No. Neither the May 5 escalation to Dana nor crediting Sam upward came up.
   - *Leadership lens (Carnegie, Part 2 #6: "Make the other person feel important, and do it sincerely"; Part 3 #3: "If you are wrong, admit it quickly and emphatically"):*
 
 - **Could do better: "What else did the wiki find?"** Sam's query was "which action items were never finished," and only ACT-110 was discussed. The Riley 1:1 already surfaced ACT-121 (open since 2025, cost 38 minutes in February). The rest of Sam's list is probably the audit the May 5 summary proposed, and it's already done *(suggested)*.
+
+- **How the meeting read:** A short, high-energy 1:1 in which Sam moved from learning to owning.
 
 - **Pattern worth watching:** ACT-110 was open about 16 months and ACT-121 more than 8. Both were fixed or picked up only after an engineer went looking. The system still depends on individuals remembering. Sam's RCA wiki query is a repeatable check. Consider making it a monthly step, e.g. in Praveen's weekly alert review *(suggested)*. The Dana alert-hygiene sprint (Jul 28) has now gone four meetings with no status.
 

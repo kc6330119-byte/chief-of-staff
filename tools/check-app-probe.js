@@ -4,7 +4,10 @@
 // "missing-files", "unreadable-files", "file-menu", "briefing" (the sample as shipped, for Today's values and its own
 // starter playbook on the Playbook page), "starter" (Today, and its starter playbook), "playbook-none" (a copy of the
 // sample without playbook/, for the page's empty state), "playbook" (a copy of the sample with the tests' full
-// playbook), "playbook-findings" (the same with things the export check finds) or
+// playbook), "playbook-findings" (the same with things the export check finds), "shared" (a copy of the sample with
+// shared notes: one summary with none, one whose note the check finds something in, a note that names no summary and
+// a summary whose file name can't be passed to Terminal), "refresh" (a copy of the sample as shipped, whose shared/
+// check-app.mjs changes while the window is left and come back to) or
 // "new-workspace" (New Workspace… on the welcome window, then "Set up in Claude Code").
 // PRIVATE_TEXTS is replaced with the starts of the Manager-only notes and the note between meetings in the briefing
 // workspace, none of which may show on Today.
@@ -301,6 +304,93 @@
     wide: document.documentElement.scrollWidth > window.innerWidth + 1,
     bad: /undefined|NaN|Invalid Date|Something went wrong/.test(app.innerText),
   });
+  // Shared notes (0.6.0 step 2). Each summary's one line in the Meetings list, with whether it sits inside its row
+  // on one line; and the one notice for the notes that name no summary.
+  const sharedLines = () => ({
+    width: window.innerWidth,
+    lines: [...app.querySelectorAll('#meeting-list a.meeting-card')].map((a) => {
+      const line = a.querySelector('.meeting-shared');
+      const card = a.getBoundingClientRect();
+      const lr = line?.getBoundingClientRect();
+      return {
+        file: decodeURIComponent(a.getAttribute('href').slice('#/meetings/'.length)),
+        text: line?.textContent.trim() ?? null,
+        tone: line ? [...line.classList].find((c) => c.startsWith('is-')) || null : null,
+        inside: !!lr && lr.width > 0 && lr.left >= card.left - 0.5 && lr.right <= card.right + 0.5 && lr.bottom <= card.bottom + 0.5,
+        oneLine: !!line && lines(line) === 1,
+      };
+    }),
+    notice: document.getElementById('shared-unmatched')?.textContent.replace(/\s+/g, ' ').trim() || null,
+    noticeLinks: [...(document.getElementById('shared-unmatched')?.querySelectorAll('a') || [])].map((a) => a.getAttribute('href')),
+    error: app.querySelector('.notice-error')?.textContent.trim() || null,
+    wide: document.documentElement.scrollWidth > window.innerWidth + 1,
+  });
+  // The Shared note block as drawn, on a meeting's page or on a note's own: each note's state, what the check found
+  // with the note's own line, the colleagues, and what can be pressed; and whether anything in it is cut off.
+  const sharedBlock = () => {
+    const box = document.getElementById('shared-block');
+    if (!box) return null;
+    const article = document.getElementById('meeting-article') || document.getElementById('shared-article');
+    const br = box.getBoundingClientRect();
+    const words = (el) => el?.textContent.replace(/\s+/g, ' ').trim() || null;
+    return {
+      width: window.innerWidth,
+      tone: ['is-ready', 'is-blocked', 'is-none'].find((c) => box.classList.contains(c)) || null,
+      heading: words(box.querySelector('h2')),
+      notes: [...box.querySelectorAll('.shared-note')].map((n) => ({
+        state: words(n.querySelector('.shared-state')),
+        findings: [...n.querySelectorAll('.shared-finding')].map((li) => ({ found: words(li.querySelector('.shared-found')), quote: li.querySelector('.shared-quote')?.textContent ?? null })),
+        colleagues: words(n.querySelector('.shared-colleagues')),
+        controls: [...n.querySelectorAll('.shared-run a, .shared-run button')].map((c) => ({ text: c.textContent.trim(), href: c.getAttribute('href'), disabled: c.disabled === true })),
+        why: words(n.querySelector('.shared-why')),
+      })),
+      unmatched: words(box.querySelector('.shared-unmatched')),
+      status: document.getElementById('shared-status')?.textContent.trim() || '',
+      statusIsError: document.getElementById('shared-status')?.classList.contains('is-error') || false,
+      shown: br.width > 0 && br.height > 0,
+      aboveArticle: !!article && br.bottom <= article.getBoundingClientRect().top + 0.5,
+      cutOff: [...box.querySelectorAll('*')].filter((el) => el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().right > br.right + 0.5).length,
+      wide: document.documentElement.scrollWidth > window.innerWidth + 1,
+    };
+  };
+  // A shared note's own page: where it is, the link back, the state at the top, and the note as drawn.
+  const sharedView = () => {
+    const article = document.getElementById('shared-article');
+    const back = document.getElementById('shared-back');
+    return {
+      hash: decodeURIComponent(location.hash),
+      page: document.body.dataset.page,
+      current: document.querySelector('.site-nav a[aria-current="page"]')?.dataset.page || null,
+      error: app.querySelector('.notice-error')?.textContent.trim() || null,
+      back: back ? { text: back.textContent.trim(), href: decodeURIComponent(back.getAttribute('href')) } : null,
+      block: sharedBlock(),
+      title: article?.querySelector('h1')?.textContent.trim() || null,
+      // An opening line: a paragraph of its own between the header's lines and the first heading. A closing line: a
+      // paragraph that is the last thing in the note. Each with whether it is drawn inside the note's column.
+      opening: (() => {
+        const p = article?.querySelector('h2')?.previousElementSibling;
+        if (!p || p.tagName !== 'P' || p.querySelector('strong')) return null;
+        const [r, a, above] = [p.getBoundingClientRect(), article.getBoundingClientRect(), p.previousElementSibling?.getBoundingClientRect()];
+        return { text: p.textContent, shown: r.height > 0 && r.left >= a.left - 0.5 && r.right <= a.right + 0.5, belowHeader: !!above && r.top >= above.bottom - 0.5 };
+      })(),
+      closing: (() => {
+        const p = article?.lastElementChild;
+        if (!p || p.tagName !== 'P' || p.querySelector('strong')) return null;
+        const [r, a, above] = [p.getBoundingClientRect(), article.getBoundingClientRect(), p.previousElementSibling?.getBoundingClientRect()];
+        return { text: p.textContent, shown: r.height > 0 && r.left >= a.left - 0.5 && r.right <= a.right + 0.5, belowLastSection: !!above && r.top >= above.bottom - 0.5 };
+      })(),
+      fields: [...(article?.querySelectorAll(':scope > p > strong') || [])].slice(0, 4).map((x) => x.textContent.trim()),
+      headings: [...(article?.querySelectorAll('h2') || [])].map((h) => h.textContent.trim()),
+      // The header's lines (For, From, Meeting, Source), each on a line of its own: where each starts, down the page.
+      fieldTops: [...(article?.querySelectorAll(':scope > p > strong') || [])].slice(0, 4).map((x) => Math.round(x.getBoundingClientRect().top)),
+      tables: article?.querySelectorAll('table').length ?? 0,
+      marksLeft: /\*\*|^#{1,6} /m.test(article?.innerText || ''),
+      privateSwitch: !!document.getElementById('private-switch'),
+      privateMarks: app.querySelectorAll('.private-note').length,
+      articleWide: [...(article?.querySelectorAll(':scope > *') || [])].filter((el) => el.getBoundingClientRect().right > article.getBoundingClientRect().right + 0.5).length,
+      bad: /undefined|NaN|Invalid Date|Something went wrong/.test(app.innerText),
+    };
+  };
   // The People page's columns: in every counted row, each part starts at the same place, whether or not the row has
   // a flag.
   const peopleColumns = () => {
@@ -497,6 +587,9 @@
       await shotLower('today-1100-lower', 'reflections-went-well');
       await resize(1440);
       await report('briefing', result);
+      // ---- Meetings on the sample (0.6.0 step 2): it has no shared/ folder, so each summary says "No shared note" ----
+      await go('#/meetings');
+      await report('shared-sample', sharedLines());
       // ---- Playbook on the sample (0.5.0): opened from the sidebar, as a person would. The sample ships a starter
       // playbook (step 3), so the page shows its version, that it is ready to export, and its cards ----
       const playbookLink = document.querySelector('.site-nav a[data-page="playbook"]');
@@ -565,6 +658,219 @@
       document.getElementById('playbook-export-button')?.click();
       await sleep(2500);
       await report('playbook-export-clicked', { hash: location.hash, page: document.body.dataset.page });
+      await report('done');
+      return;
+    }
+    // ---- shared notes (0.6.0 step 2), on a copy of the sample with the six hand-written notes: the Meetings list's
+    // lines and its notice, the Shared note block for each state, a note's own page, Copy, and "Write shared notes in
+    // Claude Code". The probe build's Copy uses a pasteboard of its own, never the clipboard, and prints what it held;
+    // its actions print what they would run. ----
+    if (MODE === 'shared') {
+      const READY = '2026-09-10_kevin-riley_1on1.md';
+      const NOT_READY = '2026-09-08_kevin-praveen_1on1.md';
+      const NONE = '2026-05-05_kevin-sam_1on1.md';
+      const meeting = (file) => `#/meetings/${encodeURIComponent(file)}`;
+      const note = (name) => `#/meetings/shared/${encodeURIComponent(name)}`;
+      const loaded = async (label) => { await sleep(80); await waitFor(() => !app.querySelector('.loading'), label); await sleep(200); };
+      for (const width of [1440, 1100]) {
+        const at = width === 1440 ? '' : '-1100';
+        await resize(width);
+        await go('#/meetings');
+        await report('shared-lines', { ...sharedLines(), leaks: PRIVATE_TEXTS.filter((t) => document.body.innerText.includes(t)) });
+        document.getElementById('summaries-h')?.scrollIntoView({ block: 'start' });
+        await sleep(250);
+        await shot(`shared-meetings${at}`);
+        window.scrollTo(0, 0);
+        for (const [name, file] of [['ready', READY], ['not-ready', NOT_READY], ['none', NONE], ['odd-name', ODD_NAME]]) {
+          await go(meeting(file));
+          await report('shared-block', { name, file, ...sharedBlock(), leaks: PRIVATE_TEXTS.filter((t) => document.body.innerText.includes(t)) });
+          await shot(`shared-block-${name}${at}`);
+        }
+        for (const [name, file] of [['ready', READY], ['not-ready', NOT_READY]]) {
+          await go(note(file));
+          await report('shared-view', { name, width: window.innerWidth, ...sharedView(), leaks: PRIVATE_TEXTS.filter((t) => document.body.innerText.includes(t)) });
+          await shot(`shared-view-${name}${at}`);
+        }
+      }
+      await resize(1440);
+
+      // View, clicked in the block as a person would; then Copy on the note's page, and what the app says.
+      await go(meeting(READY));
+      app.querySelector('a.shared-view')?.click();
+      await loaded('the note to open');
+      await report('shared-view-clicked', sharedView());
+      const said = async (label, ms = 6000) => {
+        try { await waitFor(() => document.getElementById('shared-status')?.textContent.trim(), label, ms); } catch { /* reported as no status */ }
+        await sleep(300);
+        return { hash: decodeURIComponent(location.hash), status: document.getElementById('shared-status')?.textContent.trim() || '', isError: document.getElementById('shared-status')?.classList.contains('is-error') || false };
+      };
+      app.querySelector('a.shared-copy')?.click();
+      await report('shared-copied', { where: 'the note\'s page', ...(await said('the app to say it copied')) });
+      await shot('shared-copied');
+      // The link back, then Copy in the meeting's block.
+      document.getElementById('shared-back')?.click();
+      await loaded('the meeting to open');
+      await report('shared-back', { hash: decodeURIComponent(location.hash), heading: app.querySelector('#meeting-article h1')?.textContent.trim() || null, block: !!document.getElementById('shared-block') });
+      app.querySelector('a.shared-copy')?.click();
+      await report('shared-copied', { where: 'the meeting\'s block', ...(await said('the app to say it copied')) });
+
+      // A note the check finds something in has no Copy link. Asked for by its address anyway, the app is refused the
+      // content by the core, copies nothing and says so; so is a name that is no note.
+      const ask = async (href) => {
+        // The line the app said last is taken away first, so the next one read is this request's.
+        const status = document.getElementById('shared-status');
+        if (status) status.textContent = '';
+        const a = Object.assign(document.createElement('a'), { href, textContent: 'x' });
+        app.append(a);
+        a.click();
+        a.remove();
+      };
+      await go(note(NOT_READY));
+      const copyLinks = app.querySelectorAll('a[href^="action:copy-shared-note"]').length;
+      await ask(`action:copy-shared-note:${encodeURIComponent(NOT_READY)}`);
+      await report('shared-copy-refused', { asked: NOT_READY, copyLinks, ...(await said('the app to say it did not copy')), block: sharedBlock() });
+      await ask('action:copy-shared-note:nope.md');
+      await report('shared-copy-refused', { asked: 'nope.md', ...(await said('the app to say it did not copy')) });
+
+      // "Write shared notes in Claude Code", on the summary with no note: the click goes to the app and the page stays.
+      await go(meeting(NONE));
+      const write = document.getElementById('shared-write');
+      const before = location.href;
+      write?.click();
+      await sleep(1200);
+      await report('shared-write-clicked', { href: write?.getAttribute('href') || null, text: write?.textContent.trim() || null, stayed: location.href === before && !app.querySelector('.loading'),
+        status: document.getElementById('shared-status')?.textContent.trim() || '' });
+      // Addresses that carry a name the app must not pass on: each starts nothing, and for each one the window hands to
+      // the app the page says why. (An address the window itself won't take as an address never reaches the app.)
+      const tried = [`action:share-notes:${ODD_NAME}`, `action:share-notes:${encodeURIComponent(ODD_NAME)}`, 'action:share-notes:nope.md', 'action:share-notes:a b.md',
+        'action:share-notes:a;touch x.md', 'action:share-notes:$(touch x).md', 'action:share-notes:`touch x`.md', "action:share-notes:a'b.md", 'action:share-notes:a"b.md',
+        'action:share-notes:..', `action:share-notes:../meeting-notes/${NONE}`, `action:share-notes:${NONE}?x=1`];
+      const statuses = [];
+      for (const href of tried) {
+        await ask(href);
+        statuses.push((await said(`the app to refuse ${href}`, 2500)).status);
+      }
+      await report('shared-write-refused', { tried, statuses, hash: decodeURIComponent(location.hash) });
+
+      // The note that names no summary: opened from the notice on the Meetings page.
+      await go('#/meetings');
+      document.querySelector('#shared-unmatched a')?.click();
+      await loaded('the unmatched note to open');
+      await report('shared-unmatched-view', sharedView());
+      await shot('shared-view-unmatched');
+      // A name that is no note.
+      await go('#/meetings/shared/nope.md');
+      await report('shared-no-note', { notice: document.getElementById('no-shared-note')?.textContent.replace(/\s+/g, ' ').trim() || null,
+        back: app.querySelector('a.back')?.textContent.trim() || null, error: app.querySelector('.notice-error')?.textContent.trim() || null });
+      await report('done');
+      return;
+    }
+    // ---- the window becomes active again (0.6.0, the fixes from the rehearsal), on a copy of the sample as shipped.
+    // At each step this asks check-app.mjs ("refresh-step") to change shared/ the way Claude Code would in Terminal,
+    // then to bring another app to the front and come back to this window. The app then says the window is active
+    // ('app-active'), and the page that is open reads its shared-note parts again. What is reported: those parts
+    // before and after; that every other part of the page is the very same nodes as before; where the window was
+    // scrolled to; and, on a meeting's page, the note half typed under "Since this meeting". ----
+    if (MODE === 'refresh') {
+      const SEP8 = '2026-09-08_kevin-praveen_1on1.md';
+      const SEP10 = '2026-09-10_kevin-riley_1on1.md';
+      const SEP15 = '2026-09-15_kevin-sam_1on1.md';
+      const HALF = 'Half a note, typed before going to Terminal';
+      let actives = 0;
+      window.addEventListener('app-active', () => { actives += 1; });
+      // Waits for the window to have been left and come back to, then for `until` (what the page should then show),
+      // or for a moment when nothing is to change.
+      const comeBack = async (step, until) => {
+        const seen = actives;
+        await report('refresh-step', step);
+        let came = true;
+        try { await waitFor(() => actives > seen, `the window to become active again (${step})`, 30000); } catch { came = false; }
+        let drawn = !until;
+        if (until) { try { await waitFor(until, `the page to show the change (${step})`, 8000); drawn = true; } catch { /* reported */ } } else await sleep(1500);
+        await sleep(300);
+        return { came, drawn, actives: actives - seen };
+      };
+      const same = (before) => before.every(([el, parent, i]) => el.isConnected && el.parentNode === parent && parent.children[i] === el);
+      const nodes = (...roots) => roots.flatMap((root) => (root ? [root, ...root.querySelectorAll('*')] : [])).map((el) => [el, el.parentNode, [...el.parentNode.children].indexOf(el)]);
+      const line = (file) => [...app.querySelectorAll('#meeting-list a.meeting-card')].find((a) => decodeURIComponent(a.getAttribute('href')) === `#/meetings/${file}`)?.querySelector('.meeting-shared');
+      // A window short enough that the Meetings page has somewhere to scroll to.
+      await resize(1440, 640);
+
+      // Meetings: the list is scrolled to, as a person reading it would have it.
+      await go('#/meetings');
+      document.getElementById('summaries-h')?.scrollIntoView({ block: 'start' });
+      await sleep(250);
+      {
+        const before = sharedLines();
+        const kept = nodes(document.getElementById('meeting-list'), document.querySelector('.tracked-wrap') || document.getElementById('tracked-body'), document.querySelector('.summaries-head'));
+        const lineNodes = [SEP8, SEP10, SEP15].map(line);
+        const y = window.scrollY;
+        const back = await comeBack('meetings', () => line(SEP10)?.textContent === 'Shared note: ready');
+        await report('refresh-meetings', { ...back, before: before.lines, beforeNotice: before.notice, ...sharedLines(), kept: kept.length, sameNodes: same(kept),
+          sameLines: [SEP8, SEP10, SEP15].every((f, i) => line(f) === lineNodes[i]), y, yAfter: window.scrollY });
+        await shot('meetings');
+        // Nothing new in shared/: nothing is drawn, the notice's holder included.
+        const holder = nodes(document.getElementById('unmatched-notes'));
+        const at = window.scrollY;
+        const idle = await comeBack('meetings-idle');
+        await report('refresh-meetings-idle', { ...idle, sameNodes: same(kept) && same(holder), yAfter: window.scrollY, y: at });
+      }
+
+      // A meeting's page, with no shared note yet and a note half typed under "Since this meeting", scrolled to it.
+      await resize(1440, 900);
+      await go(`#/meetings/${encodeURIComponent(SEP15)}`);
+      {
+        const text = document.getElementById('note-text');
+        text.scrollIntoView({ block: 'center' });
+        text.focus();
+        text.value = HALF;
+        text.dispatchEvent(new Event('input', { bubbles: true }));
+        text.setSelectionRange(4, 4);
+        await sleep(250);
+        const before = sharedBlock();
+        const kept = nodes(document.getElementById('meeting-article'), document.getElementById('meeting-since'), document.querySelector('.reader-private'));
+        const [y, top] = [window.scrollY, text.getBoundingClientRect().top];
+        const state = () => document.querySelector('#meeting-shared .shared-state')?.textContent || '';
+        const back = await comeBack('meeting', () => /^Ready to share\./.test(state().trim()));
+        const now = document.getElementById('note-text');
+        await report('refresh-meeting', { ...back, before, block: sharedBlock(), kept: kept.length, sameNodes: same(kept), sameBox: now === text, value: now?.value ?? null,
+          focused: document.activeElement === text, caret: [text.selectionStart, text.selectionEnd], y, yAfter: window.scrollY, top, topAfter: text.getBoundingClientRect().top });
+        await shot('meeting');
+        // The block is now taller, above the note box: the window was scrolled by that much, so the box stayed where
+        // it was on screen (top and topAfter above). From here, with nothing new, the window does not move at all.
+        const block = nodes(document.getElementById('meeting-shared'));
+        const at = window.scrollY;
+        const idle = await comeBack('meeting-idle');
+        await report('refresh-meeting-idle', { ...idle, sameNodes: same(kept) && same(block), value: document.getElementById('note-text')?.value ?? null, yAfter: window.scrollY, y: at });
+        // The half-typed note is taken out again, unsaved, so leaving the page asks nothing.
+        text.value = '';
+        text.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+
+      // View, scrolled part of the way down the note.
+      await go(`#/meetings/shared/${encodeURIComponent(SEP8)}`);
+      {
+        window.scrollTo(0, 260);
+        await sleep(250);
+        const before = sharedView();
+        const y = window.scrollY;
+        const back = await comeBack('view', () => /^Not ready to share\./.test(document.querySelector('.shared-state')?.textContent.trim() || ''));
+        await report('refresh-view', { ...back, before: before.block, ...sharedView(), lastLine: document.querySelector('#shared-article li:last-of-type')?.textContent ?? null,
+          lines: [...document.querySelectorAll('#shared-article li')].map((li) => li.textContent).filter((t) => /added in Terminal/.test(t)), y, yAfter: window.scrollY });
+        await shot('view');
+        const kept = nodes(app);
+        const at = window.scrollY;
+        const idle = await comeBack('view-idle');
+        await report('refresh-view-idle', { ...idle, sameNodes: same(kept), yAfter: window.scrollY, y: at });
+      }
+
+      // A page with no shared-note part: nothing is read, and nothing is drawn.
+      await go('#/board');
+      {
+        const kept = nodes(app);
+        const idle = await comeBack('board');
+        await report('refresh-board', { ...idle, kept: kept.length, sameNodes: same(kept), error: app.querySelector('.notice-error')?.textContent.trim() || null });
+      }
       await report('done');
       return;
     }
@@ -748,7 +1054,7 @@
       await sleep(80);
       await waitFor(() => !app.querySelector('.loading'), 'the summary to load');
       await sleep(150);
-      await report('odd-meeting', { listed: !!listed, trackedSourceLinks: sourceLinks, ...meetingView() });
+      await report('odd-meeting', { listed: !!listed, trackedSourceLinks: sourceLinks, ...meetingView(), shared: sharedBlock() });
       await shot('meeting-odd-name');
 
       // ---- the old Corrections address opens Agents at "Rules learned" ----

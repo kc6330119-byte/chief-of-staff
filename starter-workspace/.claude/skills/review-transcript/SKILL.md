@@ -5,7 +5,7 @@ description: Review a meeting transcript and save its summary in meeting-notes/.
 
 Purpose: review one meeting transcript, save its summary in meeting-notes/, and coach the manager on the meeting.
 Sources: transcripts/, goals/, meeting-notes/, templates/meeting-summary-template.md, library/carnegie-notes.md, library/getting-more-notes.md, people.md, notes/notes.json
-Last reviewed: 2026-11-21
+Last reviewed: 2026-12-04
 
 The summary format is templates/meeting-summary-template.md. example.md, next to this file, is one complete
 summary to copy the shape of.
@@ -23,6 +23,17 @@ If the manager doesn't name a transcript, list the files in transcripts/ that ha
 7. Keep observations about someone's wellbeing brief and factual in a single "Manager-only note". Never record health details.
 8. Save the full summary to `meeting-notes/`, named as described under Dates, then show a condensed version in the chat.
 9. The app checks the summary when you save it and tells you the result. If it reports anything, fix it and save again. In your reply, say what the check found.
+
+## Executive Summary
+- The Executive Summary holds only what was said in this meeting.
+- A comparison with an earlier meeting, anything taken from another meeting's summary, and anything that
+  did not come up go in Other Insights. When it is about a tracked item, put it in that item's row under
+  Open Items from Earlier Meetings, in "Status now".
+- No assessment of a person there, such as how they seemed or sounded ("tired", "didn't sound bought in",
+  "answers got shorter"). That goes in Other Insights, and anything about wellbeing in the Manager-only
+  note. The first sentence may describe the meeting itself: its length and its topics.
+- Why: a shared note may draw from the Executive Summary, and the app's check passes those words. A line
+  there about what was not said, or about another person's meeting, could go to the other person as written.
 
 ## Dates
 - The meeting date is the one in the transcript's own header, not its file name.

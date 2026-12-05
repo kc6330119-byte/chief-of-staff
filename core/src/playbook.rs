@@ -362,6 +362,56 @@ pub(crate) fn names_a_script(file: &str) -> bool {
     FORM.is_match(file)
 }
 
+/// The pattern that finds a name from people.md in any case, with any white space between its words. None for a name
+/// that has no words.
+pub(crate) fn name_pattern(name: &str) -> Option<regex::Regex> {
+    let words: Vec<String> = name.split(js::is_ws).filter(|w| !w.is_empty()).map(regex::escape).collect();
+    (!words.is_empty()).then(|| js::re(&words.join(r"\s+"), "i"))
+}
+
+/// Where a name's pattern is found in `text` as a whole word: no letter or digit just before it or just after it.
+pub(crate) fn whole_words(re: &regex::Regex, text: &str) -> Vec<usize> {
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(m) = re.find_at(text, from) {
+        let before = text[..m.start()].chars().next_back();
+        let after = text[m.end()..].chars().next();
+        if !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric) {
+            out.push(m.start());
+            from = m.end();
+        } else {
+            from = m.start() + text[m.start()..].chars().next().map_or(1, char::len_utf8);
+        }
+        if from >= text.len() { break; }
+    }
+    out
+}
+
+/// What the export check finds in `text` whoever is in people.md: a path under a home folder, an email address and
+/// the words "Manager-only". Where each starts, and what it is, in no order. The shared notes' check (shared.rs) looks
+/// for the same three, found the same way.
+pub(crate) fn find_plain(text: &str) -> Vec<(usize, String)> {
+    // A path under a home folder: one that starts with the Users or home folder at the top of the disk, not as the
+    // middle of a longer path; ~/…; C:\Users\…
+    static HOME: LazyLock<regex::Regex> = LazyLock::new(|| js::re(r#"(?:^|[^A-Za-z0-9._~-])(/(?:Users|home)/[^\s/"'`<>()\\]+[^\s"'`<>()]*)"#, "m"));
+    static TILDE: LazyLock<regex::Regex> = LazyLock::new(|| js::re(r#"(?:^|[^A-Za-z0-9._~/-])(~/[^\s"'`<>()]*)"#, "m"));
+    static WINDOWS: LazyLock<regex::Regex> = LazyLock::new(|| js::re(r#"(?:^|[^A-Za-z0-9])([A-Za-z]:\\+Users\\[^\s"'`<>()]*)"#, "m"));
+    static EMAIL: LazyLock<regex::Regex> = LazyLock::new(|| js::re(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", ""));
+    static MANAGER_ONLY: LazyLock<regex::Regex> = LazyLock::new(|| js::re(r"manager[-\u{2010}\u{2011}\u{2013}]only", "i"));
+    let mut out = Vec::new();
+    for re in [&*HOME, &*TILDE, &*WINDOWS] {
+        for c in re.captures_iter(text) {
+            let m = c.get(1).unwrap();
+            // Without the full stop or comma of the sentence it is in.
+            let path = m.as_str().trim_end_matches(['.', ',', ';', ':']);
+            out.push((m.start(), format!("a path under a home folder: {}", js::slice_to(path, 80))));
+        }
+    }
+    for m in EMAIL.find_iter(text) { out.push((m.start(), format!("an email address: {}", js::slice_to(m.as_str(), 80)))); }
+    for m in MANAGER_ONLY.find_iter(text) { out.push((m.start(), "the words \"Manager-only\"".to_string())); }
+    out
+}
+
 /// The words the export check looks for. It matches words; it does not judge whether they matter.
 struct Words {
     /// Each Name and "Also called" name in people.md, as written there, with the pattern that finds it in any case.
@@ -373,9 +423,8 @@ impl Words {
         let mut names: Vec<(String, regex::Regex)> = Vec::new();
         for p in &people.people {
             for name in std::iter::once(&p.name).chain(&p.also_called) {
-                let words: Vec<String> = name.split(js::is_ws).filter(|w| !w.is_empty()).map(regex::escape).collect();
-                if words.is_empty() || names.iter().any(|(n, _)| n == name) { continue; }
-                names.push((name.clone(), js::re(&words.join(r"\s+"), "i")));
+                if names.iter().any(|(n, _)| n == name) { continue; }
+                if let Some(re) = name_pattern(name) { names.push((name.clone(), re)); }
             }
         }
         Words { names }
@@ -383,39 +432,11 @@ impl Words {
 
     /// What is found in `text`: where each starts, and what it is.
     fn find(&self, text: &str) -> Vec<(usize, String)> {
-        // A path under a home folder: one that starts with the Users or home folder at the top of the disk, not as the
-        // middle of a longer path; ~/…; C:\Users\…
-        static HOME: LazyLock<regex::Regex> = LazyLock::new(|| js::re(r#"(?:^|[^A-Za-z0-9._~-])(/(?:Users|home)/[^\s/"'`<>()\\]+[^\s"'`<>()]*)"#, "m"));
-        static TILDE: LazyLock<regex::Regex> = LazyLock::new(|| js::re(r#"(?:^|[^A-Za-z0-9._~/-])(~/[^\s"'`<>()]*)"#, "m"));
-        static WINDOWS: LazyLock<regex::Regex> = LazyLock::new(|| js::re(r#"(?:^|[^A-Za-z0-9])([A-Za-z]:\\+Users\\[^\s"'`<>()]*)"#, "m"));
-        static EMAIL: LazyLock<regex::Regex> = LazyLock::new(|| js::re(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", ""));
-        static MANAGER_ONLY: LazyLock<regex::Regex> = LazyLock::new(|| js::re(r"manager[-\u{2010}\u{2011}\u{2013}]only", "i"));
         let mut out = Vec::new();
         for (name, re) in &self.names {
-            // A whole word: no letter or digit just before it or just after it.
-            let mut from = 0;
-            while let Some(m) = re.find_at(text, from) {
-                let before = text[..m.start()].chars().next_back();
-                let after = text[m.end()..].chars().next();
-                if !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric) {
-                    out.push((m.start(), format!("the name \"{name}\", from {}", people::FILE)));
-                    from = m.end();
-                } else {
-                    from = m.start() + text[m.start()..].chars().next().map_or(1, char::len_utf8);
-                }
-                if from >= text.len() { break; }
-            }
+            for at in whole_words(re, text) { out.push((at, format!("the name \"{name}\", from {}", people::FILE))); }
         }
-        for re in [&*HOME, &*TILDE, &*WINDOWS] {
-            for c in re.captures_iter(text) {
-                let m = c.get(1).unwrap();
-                // Without the full stop or comma of the sentence it is in.
-                let path = m.as_str().trim_end_matches(['.', ',', ';', ':']);
-                out.push((m.start(), format!("a path under a home folder: {}", js::slice_to(path, 80))));
-            }
-        }
-        for m in EMAIL.find_iter(text) { out.push((m.start(), format!("an email address: {}", js::slice_to(m.as_str(), 80)))); }
-        for m in MANAGER_ONLY.find_iter(text) { out.push((m.start(), "the words \"Manager-only\"".to_string())); }
+        out.extend(find_plain(text));
         out.sort();
         out
     }

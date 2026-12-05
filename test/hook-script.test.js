@@ -6,7 +6,8 @@
 // PostToolUse's additionalContext, with exit 0. These tests run it with sh and stand-in apps in a temporary folder: the
 // script with /Applications moved there, and HOME set to it. 0.4.3: the app says on stdout when a summary passed, and
 // the script passes the app's stdout through as it is. 0.5.0: a save under playbook/ goes to the app too, which runs the
-// team playbook's export check on it; nothing else about the script changed.
+// team playbook's export check on it; nothing else about the script changed. 0.6.0: a save under shared/ goes to the
+// app as well, which runs the shared notes' check on it; again nothing else about the script changed.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -128,10 +129,10 @@ describe('the hook in .claude/settings.json', () => {
     assert.equal(syntax.status, 0, syntax.stderr);
   });
 
-  // 0.5.0: the one change is which saves go to the app. With that line as it was, the script's code is 0.4.3's.
-  test('a save under playbook/ is passed on as one under meeting-notes/ is, and nothing else in the script\'s code changed', () => {
+  // 0.5.0 and 0.6.0: the one change is which saves go to the app. With that line as it was, the script's code is 0.4.3's.
+  test('a save under playbook/ or shared/ is passed on as one under meeting-notes/ is, and nothing else in the script\'s code changed', () => {
     const code = script.split('\n').filter((l) => !l.trimStart().startsWith('#')).join('\n');
-    const now = '  */meeting-notes/* | */playbook/*) ;;';
+    const now = '  */meeting-notes/* | */playbook/* | */shared/*) ;;';
     assert.equal(code.split(now).length, 2, 'the case line, once');
     const before = code.replace(now, '  */meeting-notes/*) ;;');
     assert.equal(crypto.createHash('sha256').update(before).digest('hex'), '33cb9f2ffc58e0f6d22a6238ce4c4a20bf0146ed679bea3691ab640512d5a21d');
@@ -149,7 +150,7 @@ describe('the hook in .claude/settings.json', () => {
 });
 
 describe('check-summary.sh', () => {
-  test('a save outside meeting-notes/ and playbook/: exit 0, nothing said, and the app is not started', () => {
+  test('a save outside meeting-notes/, playbook/ and shared/: exit 0, nothing said, and the app is not started', () => {
     const p = place();
     fakeApp(p.system, '0.4.0', { log: p.log });
     for (const input of [...PAYLOADS.map((x) => JSON.stringify(x)), payload('Write', path.join(SAMPLE, 'people.md'), SAMPLE),
@@ -176,6 +177,25 @@ describe('check-summary.sh', () => {
     const old = place();
     fakeApp(old.system, '0.3.3', { log: old.log });
     assert.deepEqual(hook(old, payload('Write', path.join(SAMPLE, 'playbook', 'rules.md'), SAMPLE)), TOO_OLD);
+    assert.deepEqual(started(old), []);
+  });
+
+  test('a save under shared/ (0.6.0): the app is started with --hook and the payload on stdin, and its answer is the script\'s', () => {
+    const rel = `shared/${SUMMARY}`;
+    for (const [tool, code] of [['Write', 2], ['Edit', 0]]) {
+      const p = place();
+      const says = code ? undefined : toClaude(`Chief of Staff for Managers checked ${rel}: ready to share.`).trimEnd();
+      fakeApp(p.system, '0.6.0', { log: p.log, code, says });
+      const input = payload(tool, path.join(SAMPLE, rel), SAMPLE);
+      assert.deepEqual(hook(p, input), { code, stdout: says === undefined ? '' : `${says}\n`, stderr: `0.6.0 --hook: ${input}\n` }, tool);
+      assert.deepEqual(started(p), ['0.6.0 --hook'], tool);
+    }
+    // With no app, or one too old to have --hook, it is as for a summary: exit 0 and the script's own line.
+    const none = place();
+    assert.deepEqual(hook(none, payload('Write', path.join(SAMPLE, rel), SAMPLE)), NOT_INSTALLED);
+    const old = place();
+    fakeApp(old.system, '0.3.3', { log: old.log });
+    assert.deepEqual(hook(old, payload('Write', path.join(SAMPLE, rel), SAMPLE)), TOO_OLD);
     assert.deepEqual(started(old), []);
   });
 
@@ -331,9 +351,36 @@ describe('check-summary.sh', () => {
     assert.deepEqual(snapshot(ws), before);
   });
 
+  test('with the real app (0.6.0): a shared note with something found comes back to Claude with exit 2, and one with nothing found as ready to share', () => {
+    buildApp();
+    const p = place();
+    const contents = path.join(p.system, APP, 'Contents');
+    fs.mkdirSync(path.join(contents, 'MacOS'), { recursive: true });
+    fs.writeFileSync(path.join(contents, 'Info.plist'), plist('0.6.0'));
+    fs.symlinkSync(APP_BIN, path.join(contents, 'MacOS', 'chief-of-staff'));
+    const ws = path.join(p.dir, 'ws');
+    fs.cpSync(path.join(SITE_DIR, 'test', 'fixtures', 'shared-rules'), ws, { recursive: true });
+    const before = snapshot(ws);
+    const named = 'Listed, not blocking: it names 1 colleague who was not in the meeting: Tomas Reyes';
+    const found = hook(p, payload('Edit', path.join(ws, 'shared', 'not-ready.md'), ws));
+    assert.equal(found.code, 2);
+    assert.equal(found.stdout, '');
+    const lines = found.stderr.split('\n');
+    assert.equal(lines[0], 'Chief of Staff for Managers found 21 things in shared/not-ready.md, so it is not ready to share:');
+    assert.deepEqual(lines.slice(3, 5), ['shared/not-ready.md: line 12: the words "Manager-only"', '  > - Manager-only: you are interviewing for a role on the billing team.']);
+    assert.deepEqual(lines.slice(43), ['Fix these in the note and save it again.', `${named} (2 lines).`, '']);
+    const ready = 'shared/2026-11-03_morgan-priya_1on1.md';
+    assert.deepEqual(hook(p, payload('Write', path.join(ws, ready), ws)), { code: 0, stdout: toClaude(`Chief of Staff for Managers checked ${ready}: ready to share. ${named} (3 lines).`), stderr: '' });
+    // A summary in the same workspace is still checked as a summary.
+    const summary = '2026-11-03_morgan-priya_1on1.md';
+    assert.deepEqual(hook(p, payload('Write', path.join(ws, 'meeting-notes', summary), ws)), { code: 0, stdout: toClaude(`Chief of Staff for Managers checked ${summary}: nothing could not be read.`), stderr: '' });
+    assert.deepEqual(snapshot(ws), before);
+  });
+
   test('writes nothing: its folders, home, temp folder and working folder are unchanged after every kind of run', () => {
     const cases = [[null, summaryPayload()], ['0.3.3', summaryPayload()], ['0.4.0', summaryPayload()], ['0.4.0', payload('Write', path.join(SAMPLE, 'people.md'), SAMPLE)],
-      [null, payload('Write', path.join(SAMPLE, 'playbook', 'rules.md'), SAMPLE)], ['0.4.0', payload('Edit', path.join(SAMPLE, 'playbook', 'rules.md'), SAMPLE)]];
+      [null, payload('Write', path.join(SAMPLE, 'playbook', 'rules.md'), SAMPLE)], ['0.4.0', payload('Edit', path.join(SAMPLE, 'playbook', 'rules.md'), SAMPLE)],
+      [null, payload('Write', path.join(SAMPLE, 'shared', SUMMARY), SAMPLE)], ['0.4.0', payload('Edit', path.join(SAMPLE, 'shared', SUMMARY), SAMPLE)]];
     for (const [version, input] of cases) {
       const p = place();
       if (version) fakeApp(p.system, version, { log: p.log });
@@ -344,7 +391,7 @@ describe('check-summary.sh', () => {
       assert.deepEqual(watched.map(snapshot), before, String(version));
       const after = snapshot(path.dirname(p.copy));
       // Only the stand-in app's own log, when it was started.
-      assert.deepEqual(Object.keys(after).filter((k) => after[k] !== script[k]), version === '0.4.0' && /\/(meeting-notes|playbook)\//.test(input) ? ['log'] : [], String(version));
+      assert.deepEqual(Object.keys(after).filter((k) => after[k] !== script[k]), version === '0.4.0' && /\/(meeting-notes|playbook|shared)\//.test(input) ? ['log'] : [], String(version));
     }
   });
 });

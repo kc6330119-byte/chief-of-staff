@@ -11,7 +11,7 @@
 
 ## Executive Summary
 
-A tight, well-run upward 1:1. Kevin came in with **"three wins and two asks"** and got a yes to both asks.
+A short upward 1:1. Kevin came in with **"three wins and two asks"** and got a yes to both asks.
 
 **Wins, each credited by name:**
 1. **Sam** owns **ACT-110**, the scheduler paging fix behind April, is merging the April duplicate (ACT-160) into it, and is shipping the routing rule. Sam's **median time to acknowledge on Harborline Pay fell from ~9 min (June) to 4 min**.
@@ -19,7 +19,7 @@ A tight, well-run upward 1:1. Kevin came in with **"three wins and two asks"** a
 3. **Praveen** started the **weekly alert review**: in two sessions the team **deleted 7 alert rules and tuned 4**, and **noise pages dropped from 9 a week to 4**.
 
 **Asks:**
-1. **Two-week alert-hygiene sprint, starting next sprint.** Kevin opened by owning the miss: he promised Praveen on July 28 to ask Dana and didn't, and his notes flagged it when Praveen raised the concern again on Sep 8. **Dana approved** ("Given the numbers you just gave me, that's an easy yes"). This **closes an item open 8 weeks**.
+1. **Two-week alert-hygiene sprint, starting next sprint.** Kevin opened with: "I should have asked you this in July… my action item was still open." **Dana approved** ("Given the numbers you just gave me, that's an easy yes").
 2. **Back Sam's routing change at the Sep 29 change board.** Kevin is sponsoring; **Dana will add her name**.
 
 Dana then raised two things. On the **AI pilot**, the team's reaction is "mixed, and healthy" (Praveen went from skeptic to wanting shadow-mode noise labels as a second opinion; Riley asked whether on-call is worth learning). Dana said she's **getting a question from above: whether AI means on-call can run with fewer people.** Kevin's answer: April was "not a headcount problem. It's an attention problem. The tool gives back attention," which he'd spend on root causes and on people like Riley, not on cutting the rotation. **Dana asked to borrow the line.** Dana also praised Kevin's 1:1 notes; Kevin explained he uses Claude on an approved setup, the team knows, and each person gets their own summary.
@@ -171,6 +171,8 @@ A: No.
   - *Leadership lens (Carnegie, Part 1 #3: "Arouse in the other person an eager want"; Part 3 #7: "Let the other person feel that the idea is his or hers"):* a role he chooses will stick better than one he hears about later.
 
 - **Could do better: the sprint was approved without an owner or a start date.** "Starting next sprint" is close, but this item already slipped once. Given Praveen's review is already doing the work, he may be the natural lead, which would count toward his 40% goal *(suggested)*.
+
+- **How the meeting read:** A tight, well-run upward 1:1.
 
 - **Pattern worth watching: the pilot and jobs.** Praveen (Sep 8) asked if it's "deciding who's on the team," Riley (Sep 10) asked if on-call is worth learning, Sam (Sep 15) asked whether it would page him, and now leadership is asking about fewer people. Kevin reassured Praveen on Sep 8. That reassurance now depends partly on a decision above Kevin. If the question goes further, the team should hear it from Kevin first *(suggested)*.
 

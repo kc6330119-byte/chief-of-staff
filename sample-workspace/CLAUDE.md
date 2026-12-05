@@ -17,6 +17,9 @@ Last reviewed: 2026-10-18
    ages and periods to that date, never the real date.
 7. playbook/ is shared with the team. Put nothing from a meeting or a note in it, and no name from
    people.md. The app checks each file there when you save it.
+8. shared/ holds notes written to the other person in a meeting. Write one only with the share-notes skill,
+   and put nothing in it from Other Insights, a Manager-only note or notes/notes.json. The app checks each
+   note there when you save it.
 
 ## Folder
 - `transcripts/`: raw meeting transcripts.

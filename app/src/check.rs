@@ -10,18 +10,26 @@
 // the whole of playbook/: "Ready to export", or each thing the check found, as the Playbook page lists them. Exit
 // codes: 0 when it is ready, 1 when the check found something, 2 when the folder can't be opened or has no playbook/.
 // It reads and writes as little as the other: playbook/ and people.md are read, and nothing is written.
+//
+// `--check <workspace folder> --file shared/<name>.md [--json]` (0.6.0 step 1) is the shared notes' check on that one
+// note, in place of the summaries' check: "Ready to share", or each thing the check found with the note's own line
+// under it, then the colleagues the note names who were not in the meeting. Exit codes as for the playbook's check: 0
+// when the note is ready to share, 1 when the check found something, 2 when the folder can't be opened or shared/ has
+// no such note. It reads the note, people.md, the summaries and notes/notes.json, and writes nothing.
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use chief_of_staff_core::playbook::{Checked, Finding};
+use chief_of_staff_core::shared::SharedNote;
 use chief_of_staff_core::{group_warnings, meetings, Core, Error, Policy, Warning, Workspace};
 use serde_json::json;
 
 use crate::workspace::looks_like_workspace;
 use crate::ORIGIN;
 
-pub const USAGE: &str = "usage: chief-of-staff --check <workspace folder> [--file meeting-notes/<name>.md | --playbook] [--json]";
+pub const USAGE: &str = "usage: chief-of-staff --check <workspace folder> [--file meeting-notes/<name>.md | --file shared/<name>.md | --playbook] [--json]";
 const MEETINGS_DIR: &str = "meeting-notes/";
+const SHARED_DIR: &str = "shared/";
 
 #[derive(Debug, PartialEq, Clone)]
 pub struct Args {
@@ -32,12 +40,14 @@ pub struct Args {
     pub playbook: bool,
 }
 
-/// The summary --file names.
+/// The summary, or the shared note, --file names.
 #[derive(Debug, PartialEq, Clone)]
 pub enum File {
-    /// Its name in meeting-notes/, without the folder.
+    /// A summary: its name in meeting-notes/, without the folder.
     Name(String),
-    /// An absolute path, which must be in the workspace's meeting-notes/.
+    /// A shared note: its name in shared/, without the folder.
+    Shared(String),
+    /// An absolute path, which must be in the workspace's meeting-notes/ or its shared/.
     Path(PathBuf),
 }
 
@@ -59,9 +69,12 @@ fn parse_check(args: &[OsString]) -> Result<Args, String> {
                     file = Some(File::Path(PathBuf::from(path)));
                     continue;
                 }
-                let name = path.strip_prefix(MEETINGS_DIR).filter(|n| !n.is_empty() && !n.contains('/'))
-                    .ok_or_else(|| format!("--file {path}: give a summary as meeting-notes/<name>.md"))?;
-                file = Some(File::Name(name.to_string()));
+                let named = |dir: &str| path.strip_prefix(dir).filter(|n| !n.is_empty() && !n.contains('/')).map(str::to_string);
+                file = Some(match (named(MEETINGS_DIR), named(SHARED_DIR)) {
+                    (Some(name), _) => File::Name(name),
+                    (None, Some(name)) => File::Shared(name),
+                    (None, None) => return Err(format!("--file {path}: give a summary as meeting-notes/<name>.md, or a shared note as shared/<name>.md")),
+                });
             }
             Some("--json") if !json => json = true,
             Some("--playbook") if !playbook => playbook = true,
@@ -92,6 +105,7 @@ pub fn run(args: Result<Args, String>) -> Outcome {
         Err(line) => return cannot(line),
     };
     if args.playbook { return run_playbook(&args); }
+    if let Some(name) = shared_name(&args.folder, args.file.as_ref()) { return run_shared(&args, &name); }
     let warnings = match could_not_read(&args.folder, args.file.as_ref()) {
         Ok(w) => w,
         Err(line) => return cannot(line),
@@ -130,6 +144,74 @@ fn run_playbook(args: &Args) -> Outcome {
         out
     };
     Outcome { code: if found.is_empty() { 0 } else { 1 }, stdout, stderr: String::new() }
+}
+
+/// The shared note --file names, when it names one: its name in shared/. An absolute path names one when it sits
+/// directly in the workspace's shared/.
+fn shared_name(folder: &Path, file: Option<&File>) -> Option<String> {
+    match file? {
+        File::Shared(name) => Some(name.clone()),
+        File::Path(path) => name_in(&std::path::absolute(folder).ok()?, SHARED_DIR, path),
+        File::Name(_) => None,
+    }
+}
+
+/// Runs the shared notes' check on one note: reads only.
+fn run_shared(args: &Args, name: &str) -> Outcome {
+    let note = match shared_check(&args.folder, name) {
+        Ok(note) => note,
+        Err(line) => return cannot(line),
+    };
+    let stdout = if args.json {
+        serde_json::to_string_pretty(&note.to_json()).unwrap() + "\n"
+    } else {
+        let n = note.findings.len();
+        let mut out = match n {
+            0 => "Ready to share\n".to_string(),
+            _ => format!("Not ready to share: the check found {n} thing{}\n", if n == 1 { "" } else { "s" }),
+        };
+        for line in shared_lines(&note) { out += &line; out.push('\n'); }
+        if let Some(named) = colleagues_named(&note) { out += &format!("Listed, not blocking: {named}\n"); }
+        out
+    };
+    Outcome { code: if note.ready() { 0 } else { 1 }, stdout, stderr: String::new() }
+}
+
+/// A shared note's findings as the check prints them: the file, the line and what was found, then, under it, that
+/// line as the note has it. Only ever the note's own line: nothing from the summary or from a note of mine.
+pub fn shared_lines(note: &SharedNote) -> Vec<String> {
+    note.findings.iter().flat_map(|f| {
+        let first = match f.line {
+            Some(line) => format!("{}: line {line}: {}", f.file, f.found),
+            None => format!("{}: {}", f.file, f.found),
+        };
+        std::iter::once(first).chain(f.quote.as_ref().map(|quote| format!("  > {quote}")))
+    }).collect()
+}
+
+/// The colleagues a shared note names who were not in the meeting, as one sentence; none when it names none.
+pub fn colleagues_named(note: &SharedNote) -> Option<String> {
+    let each: Vec<String> = note.colleagues.iter().map(|c| format!("{} ({} line{})", c.name, c.lines, if c.lines == 1 { "" } else { "s" })).collect();
+    let list = match each.as_slice() {
+        [] => return None,
+        [one] => one.clone(),
+        [most @ .., last] => format!("{} and {last}", most.join(", ")),
+    };
+    Some(format!("it names {} colleague{} who {} not in the meeting: {list}.", each.len(), if each.len() == 1 { "" } else { "s" }, if each.len() == 1 { "was" } else { "were" }))
+}
+
+/// The shared notes' check on shared/<name> in the folder at `folder`. Err holds the line for stderr when the folder
+/// can't be opened or shared/ has no such note.
+pub fn shared_check(folder: &Path, name: &str) -> Result<SharedNote, String> {
+    let shown = folder.display().to_string();
+    let folder = std::path::absolute(folder).map_err(|e| format!("{shown}: the folder can't be opened: {e}"))?;
+    if let Err(e) = std::fs::read_dir(&folder) { return Err(format!("{shown}: the folder can't be opened: {e}")); }
+    let core = Core::new(Workspace::new(&folder), Policy::app_scheme(ORIGIN), |_| {});
+    match core.shared_check(name) {
+        Ok(Some(note)) => Ok(note),
+        Ok(None) => Err(format!("{SHARED_DIR}{name}: there is no such shared note in {shown}")),
+        Err(e) => Err(format!("{shown}: {}", describe(&e))),
+    }
 }
 
 /// A finding as the check prints it: the file, the line when it is in the file's text, and what was found.
@@ -172,8 +254,10 @@ pub fn could_not_read(folder: &Path, file: Option<&File>) -> Result<Vec<Warning>
     let name = match file {
         None => None,
         Some(File::Name(name)) => Some(name.clone()),
-        Some(File::Path(path)) => Some(name_in_meetings(&folder, path)
+        Some(File::Path(path)) => Some(name_in(&folder, MEETINGS_DIR, path)
             .ok_or_else(|| format!("--file {}: give a summary in {shown}/{MEETINGS_DIR}", path.display()))?),
+        // A shared note has its own check (run_shared); it is never read as a summary.
+        Some(File::Shared(name)) => return Err(format!("{SHARED_DIR}{name}: a shared note is not a summary")),
     };
     let core = Core::new(Workspace::new(&folder), Policy::app_scheme(ORIGIN), |_| {});
     if let Some(name) = &name {
@@ -190,13 +274,13 @@ pub fn could_not_read(folder: &Path, file: Option<&File>) -> Result<Vec<Warning>
     }
 }
 
-/// The name of an absolute path's file when it sits directly in the workspace's meeting-notes/: compared as written,
-/// or else as the disk resolves both (/tmp and /private/tmp are one folder on a Mac).
-fn name_in_meetings(folder: &Path, path: &Path) -> Option<String> {
+/// The name of an absolute path's file when it sits directly in the workspace's `dir` (meeting-notes/ or shared/):
+/// compared as written, or else as the disk resolves both (/tmp and /private/tmp are one folder on a Mac).
+fn name_in(folder: &Path, dir: &str, path: &Path) -> Option<String> {
     let name = path.file_name()?.to_str()?.to_string();
     let parent = path.parent()?;
-    let meetings = folder.join(MEETINGS_DIR.trim_end_matches('/'));
-    let same = parent == meetings || matches!((parent.canonicalize(), meetings.canonicalize()), (Ok(a), Ok(b)) if a == b);
+    let within = folder.join(dir.trim_end_matches('/'));
+    let same = parent == within || matches!((parent.canonicalize(), within.canonicalize()), (Ok(a), Ok(b)) if a == b);
     same.then_some(name)
 }
 
@@ -205,6 +289,7 @@ fn describe(e: &Error) -> String {
         Error::Status(_, m) | Error::Path(m) | Error::Internal(m) => m.clone(),
         Error::NotFound => "a file could not be found".into(),
         Error::NoSummary(name) => format!("there is no summary named \"{name}\" in meeting-notes/"),
+        Error::NoSharedNote(name) => format!("there is no shared note named \"{name}\" in shared/"),
         Error::NoPerson(_, m) => m.clone(),
     }
 }
@@ -253,6 +338,9 @@ mod tests {
             assert_eq!(parse(&args(&list)), Some(Ok(want.clone())), "{list:?}");
         }
         assert_eq!(parse(&args(&["--check", "rel/ws"])), Some(Ok(Args { folder: "rel/ws".into(), file: None, json: false, playbook: false })));
+        for list in [["--check", "/ws", "--file", "shared/2026-10-01_x.md", "--json"], ["--json", "--file", "shared/2026-10-01_x.md", "--check", "/ws"]] {
+            assert_eq!(parse(&args(&list)), Some(Ok(Args { folder: "/ws".into(), file: Some(File::Shared("2026-10-01_x.md".into())), json: true, playbook: false })), "{list:?}");
+        }
         for list in [["--check", "/ws", "--playbook", "--json"], ["--playbook", "--json", "--check", "/ws"], ["--json", "--check", "/ws", "--playbook"]] {
             assert_eq!(parse(&args(&list)), Some(Ok(Args { folder: "/ws".into(), file: None, json: true, playbook: true })), "{list:?}");
         }
@@ -267,6 +355,12 @@ mod tests {
             &["--check", "/ws", "--file", "x.md"],
             &["--check", "/ws", "--file", "meeting-notes/"],
             &["--check", "/ws", "--file", "meeting-notes/sub/x.md"],
+            &["--check", "/ws", "--file", "shared/"],
+            &["--check", "/ws", "--file", "shared/sub/x.md"],
+            &["--check", "/ws", "--file", "shared"],
+            &["--check", "/ws", "--file", "playbook/rules.md"],
+            &["--check", "/ws", "--playbook", "--file", "shared/x.md"],
+            &["--check", "/ws", "--file", "shared/x.md", "--file", "shared/y.md"],
             &["--check", "/ws", "--json", "--json"],
             &["--check", "/ws", "--check", "/other"],
             &["--check", "/ws", "extra"],
@@ -436,6 +530,151 @@ mod tests {
             let out = check(&["--check", &ws, "--file", &f]);
             assert_eq!((out.code, out.stdout.as_str(), out.stderr.lines().count()), (2, "", 1), "{f}: {}", out.stderr);
         }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // ---- 0.6.0 step 1: --file shared/<name>.md ----
+
+    const SHARED_READY: &str = "shared/2026-11-03_morgan-priya_1on1.md";
+    const SHARED_FOUND: &str = "\
+Not ready to share: the check found 21 things
+shared/not-ready.md: line 11: 11 words in a row that also stand in the source summary's Other Insights section: \"Morgan tends to leave requests to other teams open ended, and\"
+  > - Morgan tends to leave requests to other teams open ended, and you noticed.
+shared/not-ready.md: line 12: the words \"Manager-only\"
+  > - Manager-only: you are interviewing for a role on the billing team.
+shared/not-ready.md: line 12: 8 words in a row that also stand in the source summary's Other Insights section: \"interviewing for a role on the billing team\"
+  > - Manager-only: you are interviewing for a role on the billing team.
+shared/not-ready.md: line 16: 18 words in a row that also stand in another person's entry under the source summary's Goals Review: \"The sweep will take fifteen minutes a day out of the hours he has left for the audit\"
+  > - You run the sweep with Tomas. The sweep will take fifteen minutes a day out of the hours he has left for the audit.
+shared/not-ready.md: line 17: 8 words in a row that also stand in a row of the source summary a shared note may not take: \"the escalation rota redesign as a stretch project\"
+  > - Offer you the escalation rota redesign as a stretch project (suggested).
+shared/not-ready.md: line 17: the mark \"(suggested)\"
+  > - Offer you the escalation rota redesign as a stretch project (suggested).
+shared/not-ready.md: line 24: the action item ID A-261105-1: it is defined in a meeting the \"For:\" person did not attend
+  > | A-261105-1 | Finish the macro audit | Tomas | Friday |
+shared/not-ready.md: line 25: the action item ID A-261199-1: no summary defines it
+  > | A-261199-1 | Order the new headsets | Morgan | Not set |
+shared/not-ready.md: line 29: 10 words in a row that also stand in a note in notes/notes.json: \"worried the sweep will slip once the holiday queue starts\"
+  > - You are worried the sweep will slip once the holiday queue starts.
+shared/not-ready.md: line 30: a path under a home folder: ~/Documents/refunds
+  > - The export is in ~/Documents/refunds, or write to refunds@fennick.example.
+shared/not-ready.md: line 30: an email address: refunds@fennick.example
+  > - The export is in ~/Documents/refunds, or write to refunds@fennick.example.
+shared/not-ready.md: line 31: 12 words in a row that also stand in the source summary's Other Insights section: \"ask finance whether a second approver can cover the Friday refund queue\"
+  > - Next: ask finance whether a second approver can cover the Friday refund queue.
+shared/not-ready.md: line 31: 12 words in a row that also stand in a row of the source summary a shared note may not take: \"ask finance whether a second approver can cover the Friday refund queue\"
+  > - Next: ask finance whether a second approver can cover the Friday refund queue.
+shared/not-ready.md: line 32: 10 words in a row that also stand in the source summary's Other Insights section: \"sit in on one finance approval call before month end\"
+  > - You will sit in on one finance approval call before month end.
+shared/not-ready.md: line 32: 10 words in a row that also stand in a row of the source summary a shared note may not take: \"sit in on one finance approval call before month end\"
+  > - You will sit in on one finance approval call before month end.
+shared/not-ready.md: line 33: 10 words in a row that also stand in the source summary's Other Insights section: \"move the audit's export job off the shared reporting server\"
+  > - Still to do: move the audit's export job off the shared reporting server.
+shared/not-ready.md: line 33: 10 words in a row that also stand in a row of the source summary a shared note may not take: \"move the audit's export job off the shared reporting server\"
+  > - Still to do: move the audit's export job off the shared reporting server.
+shared/not-ready.md: line 34: 10 words in a row that also stand in the source summary's Other Insights section: \"Finance takes more than a week to answer refund questions\"
+  > - Finance takes more than a week to answer refund questions.
+shared/not-ready.md: line 35: 7 words in a row that also stand in a row of the source summary a shared note may not take: \"with the billing lead for one afternoon\"
+  > - I will pair you with the billing lead for one afternoon.
+shared/not-ready.md: line 36: 8 words in a row that also stand in a row of the source summary a shared note may not take: \"draft a one-page guide to refund reason codes\"
+  > - You will draft a one-page guide to refund reason codes.
+shared/not-ready.md: line 37: 8 words in a row that also stand in a row of the source summary a shared note may not take: \"archive the retired macros before the audit closes\"
+  > - Still to do: archive the retired macros before the audit closes.
+Listed, not blocking: it names 1 colleague who was not in the meeting: Tomas Reyes (2 lines).
+";
+
+    /// A scratch copy of the shared notes' fixture workspace.
+    fn shared_rules(name: &str) -> PathBuf {
+        let dir = scratch(name);
+        copy(Path::new(&repo("test/fixtures/shared-rules")), &dir);
+        dir
+    }
+
+    #[test]
+    fn shared_a_note_with_nothing_found_is_ready_to_share_and_lists_who_it_names() {
+        let ws = repo("test/fixtures/shared-rules");
+        let out = check(&["--check", &ws, "--file", SHARED_READY]);
+        assert_eq!((out.code, out.stdout.as_str(), out.stderr.as_str()),
+            (0, "Ready to share\nListed, not blocking: it names 1 colleague who was not in the meeting: Tomas Reyes (3 lines).\n", ""));
+        let out = check(&["--check", &ws, "--file", SHARED_READY, "--json"]);
+        assert_eq!((out.code, out.stderr.as_str()), (0, ""));
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&out.stdout).unwrap(), json!({ "file": SHARED_READY, "for": "Priya Nair",
+            "source": "meeting-notes/2026-11-03_morgan-priya_1on1.md", "ready": true, "findings": [], "colleagues": [{ "name": "Tomas Reyes", "lines": 3 }] }));
+        // So is the note whose every run the summary also states where a shared note may take it from; it names no one.
+        let out = check(&["--check", &ws, "--file", "shared/also-stated.md"]);
+        assert_eq!((out.code, out.stdout.as_str(), out.stderr.as_str()), (0, "Ready to share\n", ""));
+        // A note that names no one else says only that it is ready.
+        let dir = shared_rules("shared-alone");
+        fs::write(dir.join("shared/alone.md"), "# Priya\n\n**For:** Priya Nair\n**Source:** meeting-notes/2026-11-03_morgan-priya_1on1.md\n\n## What we covered\n\n- The refund backlog.\n").unwrap();
+        let out = check(&["--check", dir.to_str().unwrap(), "--file", "shared/alone.md"]);
+        assert_eq!((out.code, out.stdout.as_str(), out.stderr.as_str()), (0, "Ready to share\n", ""));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn shared_findings_exit_1_with_the_line_and_the_notes_own_line_and_nothing_is_written() {
+        let dir = shared_rules("shared-found");
+        let ws = dir.to_string_lossy().into_owned();
+        let before = snapshot(&dir);
+        let out = check(&["--check", &ws, "--file", "shared/not-ready.md"]);
+        assert_eq!((out.code, out.stdout.as_str(), out.stderr.as_str()), (1, SHARED_FOUND, ""));
+        let out = check(&["--check", &ws, "--file", "shared/not-ready.md", "--json"]);
+        assert_eq!((out.code, out.stderr.as_str()), (1, ""));
+        let said: serde_json::Value = serde_json::from_str(&out.stdout).unwrap();
+        assert_eq!((said["ready"].clone(), said["findings"].as_array().unwrap().len(), said["colleagues"].clone()), (json!(false), 21, json!([{ "name": "Tomas Reyes", "lines": 2 }])));
+        assert_eq!(said["findings"][5], json!({ "file": "shared/not-ready.md", "line": 17, "found": "the mark \"(suggested)\"",
+            "quote": "- Offer you the escalation rota redesign as a stretch project (suggested)." }));
+        // One thing found is counted as one; a line that is missing has no line to quote.
+        fs::write(dir.join("shared/one.md"), "# Priya\n\n**For:** Priya Nair\n\n## What we covered\n\n- The refund backlog.\n").unwrap();
+        let out = check(&["--check", &ws, "--file", "shared/one.md"]);
+        assert_eq!((out.code, out.stdout.as_str()), (1, "Not ready to share: the check found 1 thing\nshared/one.md: no \"Source:\" line\n"));
+        fs::remove_file(dir.join("shared/one.md")).unwrap();
+        // The summaries' check is the same with shared/ there: a file in shared/ is never read as a meeting.
+        let all = check(&["--check", &ws]);
+        assert_eq!((all.code, all.stdout.as_str()), (0, "Nothing could not be read\n"));
+        assert_eq!(snapshot(&dir), before);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn shared_file_takes_an_absolute_path_in_the_workspace_shared() {
+        let ws = repo("test/fixtures/shared-rules");
+        let by_name = check(&["--check", &ws, "--file", "shared/not-ready.md"]);
+        for file in [format!("{ws}/shared/not-ready.md"), format!("{ws}/shared/../shared/not-ready.md")] {
+            let by_path = check(&["--check", &ws, "--file", &file]);
+            assert_eq!((by_path.code, by_path.stdout.as_str()), (1, SHARED_FOUND), "{file}");
+            assert_eq!(by_path.stdout, by_name.stdout);
+        }
+        // A summary named by its path is still the summaries' check.
+        let out = check(&["--check", &ws, "--file", &format!("{ws}/meeting-notes/2026-11-03_morgan-priya_1on1.md")]);
+        assert_eq!((out.code, out.stdout.as_str()), (0, "Nothing could not be read\n"));
+    }
+
+    #[test]
+    fn shared_a_folder_that_cannot_be_opened_or_has_no_such_note_exits_2() {
+        let dir = shared_rules("shared-cannot");
+        let ws = dir.to_string_lossy().into_owned();
+        fs::write(dir.join("shared/notes.txt"), "x").unwrap();
+        fs::create_dir_all(dir.join("shared/sub")).unwrap();
+        let missing = dir.join("missing").to_string_lossy().into_owned();
+        let sample = repo("sample-workspace");
+        for list in [
+            vec!["--check", missing.as_str(), "--file", "shared/not-ready.md"],
+            vec!["--check", ws.as_str(), "--file", "shared/nope.md"],
+            vec!["--check", ws.as_str(), "--file", "shared/notes.txt"],
+            vec!["--check", ws.as_str(), "--file", "shared/sub"],
+            vec!["--check", ws.as_str(), "--file", "shared/.."],
+            // The sample ships no shared/ at all.
+            vec!["--check", sample.as_str(), "--file", "shared/2026-09-15_kevin-sam_1on1.md"],
+            vec!["--check", sample.as_str(), "--file", "shared/2026-09-15_kevin-sam_1on1.md", "--json"],
+        ] {
+            let out = check(&list);
+            assert_eq!((out.code, out.stdout.as_str(), out.stderr.lines().count()), (2, "", 1), "{list:?}: {}", out.stderr);
+        }
+        let out = check(&["--check", &ws, "--file", "shared/nope.md"]);
+        assert_eq!(out.stderr, format!("shared/nope.md: there is no such shared note in {ws}\n"));
+        let out = check(&["--check", &ws, "--file", "notes.md"]);
+        assert_eq!(out.stderr.lines().next().unwrap(), "--file notes.md: give a summary as meeting-notes/<name>.md, or a shared note as shared/<name>.md");
         fs::remove_dir_all(&dir).unwrap();
     }
 

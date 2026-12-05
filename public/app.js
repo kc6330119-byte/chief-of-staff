@@ -1267,6 +1267,7 @@ async function renderMeetings(params = {}) {
           </select>
         </label>
       </div>
+      <div id="unmatched-notes">${sharedUnmatchedNotice(data.sharedUnmatched)}</div>
       <ul class="meeting-list" id="meeting-list"></ul>
     </section>`;
 
@@ -1277,7 +1278,10 @@ async function renderMeetings(params = {}) {
       <li>
         <a class="meeting-card" href="#/meetings/${encodeURIComponent(m.file)}">
           <span class="meeting-date">${fmtDate(m.date)}</span>
-          <span class="meeting-people">${m.people ? esc(m.people.join(', ')) : COULD_NOT_READ}</span>
+          <span class="meeting-main">
+            <span class="meeting-people">${m.people ? esc(m.people.join(', ')) : COULD_NOT_READ}</span>
+            ${sharedLineHtml(m.shared)}
+          </span>
           <span class="meeting-type">${m.type ? esc(m.type) : COULD_NOT_READ}</span>
         </a>
       </li>`).join('') || '<li class="muted">No summaries with this attendee.</li>';
@@ -1336,6 +1340,27 @@ async function renderMeetings(params = {}) {
   document.getElementById('owner-filter').addEventListener('change', (e) => { state.owner = e.target.value; renderRows(); });
   document.getElementById('attendee-filter').addEventListener('change', (e) => { state.attendee = e.target.value; renderMeetingList(); });
   document.getElementById('private-switch').addEventListener('change', (e) => { state.showPrivate = e.target.checked; });
+
+  // When the app's window becomes active again: each listed summary's shared-note line and the notice are read again,
+  // and the ones that changed are drawn in place. The list, the tracked table and the filters are not drawn again.
+  refreshSharedWith(() => api('/api/meetings'), (fresh) => {
+    const lines = new Map(fresh.meetings.map((m) => [m.file, m.shared]));
+    for (const m of data.meetings) {
+      const line = lines.get(m.file);
+      if (!line || !m.shared || same(line, m.shared)) continue;
+      m.shared = line;
+      // Its row, when the Attendee filter shows it; a row drawn later reads the line from `data`.
+      const el = document.querySelector(`#meeting-list a.meeting-card[href="#/meetings/${encodeURIComponent(m.file)}"] .meeting-shared`);
+      if (el) {
+        el.className = `meeting-shared is-${line.state}`;
+        el.textContent = line.text;
+      }
+    }
+    if (!same(fresh.sharedUnmatched, data.sharedUnmatched)) {
+      data.sharedUnmatched = fresh.sharedUnmatched;
+      redrawInPlace(document.getElementById('unmatched-notes'), sharedUnmatchedNotice(data.sharedUnmatched));
+    }
+  });
 }
 
 async function renderMeeting(file) {
@@ -1349,6 +1374,7 @@ async function renderMeeting(file) {
       <a class="back" href="#/meetings">← All meetings</a>
       <div class="reader-private"><span class="private-status" id="private-status" hidden></span>${privateSwitch()}</div>
     </div>
+    <div id="meeting-shared"></div>
     <article class="prose" id="meeting-article"></article>
     <div class="meeting-since" id="meeting-since"></div>`;
 
@@ -1373,10 +1399,20 @@ async function renderMeeting(file) {
     status.textContent = !n ? '' : state.showPrivate ? `Showing ${n} private note${n === 1 ? '' : 's'}` : `${n} private note${n === 1 ? '' : 's'} hidden`;
     status.classList.toggle('is-shown', Boolean(n) && state.showPrivate);
     document.getElementById('meeting-article').innerHTML = m.html;
+    document.getElementById('meeting-shared').innerHTML = sharedBlockHtml(file, m.shared);
     sinceEl.innerHTML = since.html();
     since.afterDraw();
   }
 
+  // When the app says a copy or a start did not happen, the block is read again: the note may have changed.
+  sharedReload = async () => { m = await load(); draw(); };
+  // When the app's window becomes active again, the Shared note block alone is read again and, if it changed, drawn
+  // again. The summary and "Since this meeting", where a note may be half written, are left as they are.
+  refreshSharedWith(load, (fresh) => {
+    if (same(fresh.shared, m.shared)) return;
+    m.shared = fresh.shared;
+    redrawInPlace(document.getElementById('meeting-shared'), sharedBlockHtml(file, m.shared));
+  });
   since.wire(sinceEl);
   document.getElementById('private-switch').addEventListener('change', async (e) => {
     state.showPrivate = e.target.checked;
@@ -1384,6 +1420,217 @@ async function renderMeeting(file) {
     try { m = await load(); draw(); } catch (err) { if (!noSummary(err)) showError(err); }
   });
   draw();
+}
+
+// ---------- shared notes (0.6.0) ----------
+
+// A shared note is a version of a summary written to the other person in the meeting, saved in shared/. It belongs to
+// the summary its "Source:" line names. The core reads and checks each note; the pages only show what it says. Nothing
+// here writes anything, and a finding shows only the note's own line.
+
+// Set by the page that shows a Shared note block: reads the block again. Cleared on every route.
+let sharedReload = null;
+
+// Set by a page that shows shared-note parts (the Meetings list, a meeting's page, View): reads those parts again and
+// draws the ones that changed, alone. Cleared on every route. The app says when its window has become active again
+// ('app-active', app/src/copy.rs), which is when a note just written in Terminal should show. Nothing else on the
+// page is drawn again, so a field being typed in and the scroll position stay; and reading writes nothing.
+let sharedRefresh = null;
+
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+// The open page's refresh: `read` asks the core again, `apply` draws what changed. One runs at a time, and a page that
+// was left while the answer was on its way draws nothing.
+function refreshSharedWith(read, apply) {
+  let busy = false;
+  const mine = async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      const fresh = await read();
+      if (sharedRefresh === mine) apply(fresh);
+    } finally {
+      busy = false;
+    }
+  };
+  sharedRefresh = mine;
+}
+
+// The app's window became active again. If the read fails, the page stays as it is drawn.
+async function appActive() {
+  try { await sharedRefresh?.(); } catch { /* nothing to show: the page is as it was */ }
+}
+
+// Draws one part of the page again. What is below it stays where it is on screen: if the part is above the top of the
+// window and its height changes, the page scrolls by the difference. If the keyboard's focus was inside the part, it
+// goes to the part's first link or button.
+function redrawInPlace(el, html) {
+  const before = el.getBoundingClientRect();
+  const hadFocus = typeof el.contains === 'function' && el.contains(document.activeElement);
+  el.innerHTML = html;
+  const after = el.getBoundingClientRect();
+  if (before.bottom <= 0 && after.height !== before.height) window.scrollBy(0, after.height - before.height);
+  if (hadFocus) el.querySelector('a[href], button:not([disabled])')?.focus();
+}
+
+const sharedNoteHref = (name) => `#/meetings/shared/${encodeURIComponent(name)}`;
+
+// The one line a summary gets in the Meetings list, as the core words it.
+function sharedLineHtml(shared) {
+  if (!shared) return '';
+  return `<span class="meeting-shared is-${esc(shared.state)}">${esc(shared.text)}</span>`;
+}
+
+// One notice for the notes whose "Source:" names no summary, by file name. Each opens on its own page, which says
+// what the check found.
+function sharedUnmatchedNotice(names) {
+  if (!names?.length) return '';
+  const n = names.length;
+  return `
+      <div class="notice" id="shared-unmatched">
+        <strong>${n} shared note${n === 1 ? '' : 's'} could not be matched to a meeting.</strong>
+        ${n === 1 ? 'Its' : 'Each one’s'} “Source:” line names no summary in <code>meeting-notes/</code>:
+        ${names.map((name) => `<a href="${sharedNoteHref(name)}"><code>${esc(name)}</code></a>`).join(', ')}
+      </div>`;
+}
+
+// What the check found in a note, each with its line number and the note's own line; then the colleagues it lists.
+function sharedFindingsHtml(note) {
+  const findings = note.findings.length ? `
+        <ul class="shared-findings">${note.findings.map((f) => `
+          <li class="shared-finding">
+            <span class="shared-found">${f.file ? `<code>${esc(f.file)}</code>: ` : ''}${f.line ? `line ${f.line}: ` : ''}${esc(f.found)}</span>
+            ${f.quote ? `<span class="shared-quote">${esc(f.quote)}</span>` : ''}
+          </li>`).join('')}
+        </ul>` : '';
+  const colleagues = note.colleagues.length ? `
+        <p class="shared-colleagues">Before sending, read the lines that name: ${note.colleagues
+    .map((c) => `<strong>${esc(c.name)}</strong> (${plural(c.lines, 'line', 'lines')})`).join(', ')}.</p>` : '';
+  return findings + colleagues;
+}
+
+// Copy, in the app: a link the window catches (action:copy-shared-note:<name>). The app asks the core for the note's
+// content, and the core hands it over only when the check finds nothing; so while it finds anything the button is
+// off, and says why. The page itself never holds the note's Markdown and has no way to the clipboard.
+function sharedCopyHtml(note) {
+  if (!note.ready) {
+    return `<button type="button" class="btn btn-small is-off" disabled>Copy</button>
+          <span class="shared-why">Copy is off while the check finds anything in the note.</span>`;
+  }
+  return state.config?.actions
+    ? `<a class="btn btn-small shared-copy" href="action:copy-shared-note:${esc(encodeURIComponent(note.name))}">Copy</a>` : '';
+}
+
+// One note: its state, what the check found, the colleagues, and View and Copy. On the note's own page, no View.
+function sharedNoteHtml(note, { view = true } = {}) {
+  const n = note.found;
+  const stateLine = note.ready
+    ? `<strong>Ready to share.</strong> <span class="muted">The check found nothing in <code>${esc(note.file)}</code>.</span>`
+    : `<strong>Not ready to share.</strong> The check found ${plural(n, 'thing', 'things')} in <code>${esc(note.file)}</code>.`;
+  const controls = [view ? `<a class="btn btn-small shared-view" href="${sharedNoteHref(note.name)}">View</a>` : '', sharedCopyHtml(note)].filter(Boolean);
+  return `
+      <div class="shared-note ${note.ready ? 'is-ready' : 'is-blocked'}">
+        <p class="shared-state">${stateLine}${note.for ? ` <span class="muted">· for ${esc(note.for)}</span>` : ''}</p>${sharedFindingsHtml(note)}
+        ${controls.length ? `<p class="shared-run">
+          ${controls.join('\n          ')}
+        </p>` : ''}
+      </div>`;
+}
+
+// "Write shared notes in Claude Code", in the app: Terminal opens in the workspace with /share-notes and the summary.
+// It is the one button that carries a name into a command, so it is drawn only for a name the core says can be carried
+// (letters, digits, ".", "-" and "_"); for any other the button is off and the page says why. The app checks again.
+function sharedWriteHtml(file, canStart) {
+  if (!state.config?.actions) return '';
+  if (!canStart) {
+    return `
+        <p class="shared-run">
+          <button type="button" class="btn btn-small is-off" disabled>Write shared notes in Claude Code</button>
+          <span class="shared-why" id="shared-cant-start">This summary’s file name can’t be passed to Terminal, so Claude Code can’t be started for it from here. A name made only of letters, digits, “.”, “-” and “_” can be.</span>
+        </p>`;
+  }
+  return `
+        <p class="shared-run"><a class="btn btn-small claude-action" id="shared-write" href="action:share-notes:${esc(file)}">Write shared notes in Claude Code</a></p>`;
+}
+
+// The Shared note block of a meeting's page.
+function sharedBlockHtml(file, shared) {
+  if (!shared) return '';
+  const notes = shared.notes;
+  const tone = !notes.length ? 'is-none' : notes.every((x) => x.ready) ? 'is-ready' : 'is-blocked';
+  return `
+    <section class="shared-block ${tone}" id="shared-block" aria-labelledby="shared-h">
+      <h2 id="shared-h">Shared note${notes.length > 1 ? 's' : ''}</h2>
+      ${notes.length ? notes.map((x) => sharedNoteHtml(x)).join('') : `
+      <div class="shared-note is-none">
+        <p class="shared-state"><strong>No shared note.</strong> <span class="muted">A shared note is a version of this summary written to the other person, saved in <code>shared/</code>.</span></p>${sharedWriteHtml(file, shared.canStart)}
+      </div>`}
+      <p class="shared-status" id="shared-status" role="status" aria-live="polite"></p>
+    </section>`;
+}
+
+// A name that is not one of the notes in shared/ (the core says so with noSharedNote) shows a plain notice.
+function noSharedNote(err) {
+  if (typeof err.data?.noSharedNote !== 'string') return false;
+  app.innerHTML = `
+    <p><a class="back" href="#/meetings">← All meetings</a></p>
+    <div class="notice" id="no-shared-note">There is no shared note named "<code>${esc(err.data.noSharedNote)}</code>" in <code>shared/</code>.</div>`;
+  return true;
+}
+
+// View: one shared note on its own page, drawn whole by the core the way a summary is drawn, with its state at the
+// top, Copy, and the link back to its meeting.
+async function renderSharedNote(name) {
+  const load = () => api(`/api/shared?file=${encodeURIComponent(name)}`);
+  let note;
+  try { note = await load(); } catch (err) { if (noSharedNote(err)) return; throw err; }
+
+  const draw = () => {
+    const back = note.meeting
+      ? `<a class="back" id="shared-back" href="#/meetings/${encodeURIComponent(note.meeting.file)}">← Back to the meeting${note.meeting.date ? `, ${esc(fmtDate(note.meeting.date))}` : ''}</a>`
+      : '<a class="back" id="shared-back" href="#/meetings">← All meetings</a>';
+    app.innerHTML = `
+    <div class="reader-bar">${back}</div>
+    <section class="shared-block ${note.ready ? 'is-ready' : 'is-blocked'}" id="shared-block" aria-labelledby="shared-h">
+      <h2 id="shared-h">Shared note</h2>
+      ${sharedNoteHtml(note, { view: false })}
+      ${note.meeting ? '' : '<p class="shared-unmatched">This note could not be matched to a meeting: its “Source:” line names no summary in <code>meeting-notes/</code>.</p>'}
+      <p class="shared-status" id="shared-status" role="status" aria-live="polite"></p>
+    </section>
+    ${note.html === null
+    ? '<div class="notice" id="shared-unread">This note can’t be shown: it could not be read as text.</div>'
+    : `<article class="prose shared-article" id="shared-article">${note.html}</article>`}`;
+  };
+  sharedReload = async () => { note = await load(); draw(); };
+  // When the app's window becomes active again, the note is read again; if it or what the check found changed, the
+  // page, which is all the note's, is drawn again where it was scrolled to. A note no longer in shared/ says so.
+  refreshSharedWith(async () => {
+    try { return await load(); } catch (err) { if (typeof err.data?.noSharedNote === 'string') return { gone: err }; throw err; }
+  }, (fresh) => {
+    if (fresh.gone) {
+      sharedRefresh = null;
+      sharedReload = null;
+      noSharedNote(fresh.gone);
+      return;
+    }
+    if (same(fresh, note)) return;
+    const [x, y] = [window.scrollX, window.scrollY];
+    note = fresh;
+    draw();
+    window.scrollTo(x, y);
+  });
+  draw();
+}
+
+// What the app says after a Copy or a "Write shared notes in Claude Code": one line, shown in the block. When it did
+// not happen, the block is read again first, since the note or the summaries may have changed since it was drawn.
+async function appSaid(detail) {
+  if (!detail || typeof detail.message !== 'string') return;
+  if (!detail.ok && sharedReload) { try { await sharedReload(); } catch { /* the line below still says what happened */ } }
+  const el = document.getElementById('shared-status');
+  if (!el) return;
+  el.textContent = detail.message;
+  el.classList.toggle('is-error', !detail.ok);
 }
 
 // ---------- Board ----------
@@ -2760,7 +3007,8 @@ async function renderHelp() {
 
 const pages = {
   today: renderToday,
-  meetings: (arg, params) => (arg ? renderMeeting(arg) : renderMeetings(params)),
+  // A summary's name has no "/", so "shared/<name>" is never one: it is a shared note's own page.
+  meetings: (arg, params) => (arg?.startsWith('shared/') ? renderSharedNote(arg.slice(7)) : arg ? renderMeeting(arg) : renderMeetings(params)),
   board: renderBoard,
   people: (arg) => (arg ? renderPerson(arg) : renderPeople()),
   agents: renderAgents,
@@ -2793,6 +3041,8 @@ async function route() {
   if (name !== 'board') refreshOpenCount();
   if (name !== 'today') refreshTodayCount();
   app.innerHTML = '<p class="muted loading">Loading…</p>';
+  sharedReload = null;
+  sharedRefresh = null;
   try {
     await pages[name](arg, params);
   } catch (err) {
@@ -2840,6 +3090,10 @@ async function start() {
     document.getElementById('demo-badge').hidden = !state.config.demo;
   } catch { /* the page still works without the badge */ }
   window.addEventListener('hashchange', route);
+  // The app's one line about a Copy or a start it was asked for (app/src/copy.rs).
+  window.addEventListener('app-said', (e) => { appSaid(e.detail); });
+  // The app's window became active again: the open page reads its shared-note parts again, and nothing else.
+  window.addEventListener('app-active', () => { appActive(); });
   route();
 }
 

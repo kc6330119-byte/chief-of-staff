@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "notes": [
+    {
+      "id": "N-1a2b3c4d",
+      "date": "2026-11-04",
+      "person": "Priya Nair",
+      "meeting": "2026-11-03_morgan-priya_1on1.md",
+      "item": null,
+      "text": "Priya stopped by after standup. She is worried the sweep will slip once the holiday queue starts.",
+      "created": "2026-11-04T10:00:00.000Z"
+    }
+  ]
+}

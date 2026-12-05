@@ -10,11 +10,11 @@ A Rust core reads and writes the files and answers every request. The interface 
 JavaScript inside a native macOS window (the system's own WebKit, through Tauri). There is no server, no
 browser and no network port.
 
-Version 0.5.0, built from Mission Control Native 0.1.1.
+Version 0.6.0, built from Mission Control Native 0.1.1.
 
 ## Download
 
-Download `Chief-of-Staff-for-Managers-0.5.0-universal.dmg` from [the latest release][latest]. It runs on
+Download `Chief-of-Staff-for-Managers-0.6.0-universal.dmg` from [the latest release][latest]. It runs on
 macOS 13 or later, on Apple silicon and Intel Macs.
 
 1. Open the `.dmg`. A window shows the app and a shortcut to Applications.
@@ -50,12 +50,12 @@ a workspace before it opens it.
 ## Start your own workspace
 
 1. Choose File ▸ New Workspace…, or click **New Workspace…** on the welcome window, and name the folder. The
-   app makes it and opens it. It holds the coach, the five agents, the review-transcript skill, the hook that
-   checks each summary, the summary template, the placeholder book notes, an empty corrections log, a starter
+   app makes it and opens it. It holds the coach, the five agents, three skills (review-transcript,
+   share-notes and learn-my-voice), the hook that checks each summary, the summary template, the placeholder book notes, an empty corrections log, a starter
    team playbook in `playbook/` and a `people.md` with one row for you, and nothing from the sample.
 2. In Terminal, go to the new folder, start `claude` and type `Set up my workspace`. The coach asks for your
    name, role, company and the people you meet with, then writes `people.md`, puts your name and company
-   in the coach, the agents, the skill and the template, and sets the playbook's dates to today. In one line,
+   in the coach, the agents, the skills and the template, and sets the playbook's dates to today. In one line,
    with the new folder's path:
 
    ```sh
@@ -87,7 +87,9 @@ started, everyday use, an FAQ and troubleshooting. `help.md` in this repository 
 - **Meetings**: every summary, newest first, and "Tracked items across all meetings": each action item with its
   ID, owner, first-seen date, age and latest status, word for word. Filters: Hide closed (closed on the
   Board, or reported done or dropped in a summary), Hide suggested, and owner. The list of summaries has its own filter, Attendee, which shows only the meetings that
-  person attended.
+  person attended. Each summary has one line about its shared note: "No shared note", "Shared note: ready", or
+  "Shared note: not ready" with the number of things the check found. A meeting's own page has a Shared note
+  block: see "Shared notes on the Meetings page" below.
 - **Board**: To do, Doing, Done. Every action item with a usable ID is a card, in To do until you move it.
   Moving a card into Done closes it; moving it out reopens it. Drag cards, or use the arrows and the Close and
   Reopen buttons. An action item opens in place for your own due date and a note; "Use the summary's date"
@@ -150,14 +152,18 @@ and signed in.
 3. To review a meeting, type `/review-transcript transcripts/<file name>`, or ask in plain words. Both use
    the review-transcript skill in `.claude/skills/`. As Claude saves the summary, the app checks it, and
    Claude fixes anything the app reports. The check needs the app at 0.4.0 or later.
+4. For the version of a summary that you can send to the other person, type
+   `/share-notes meeting-notes/<file name>`: see "Shared notes" below. `/learn-my-voice` writes
+   `templates/voice.md`, the voice page that share-notes follows.
 
 ### The check on each summary
 
 The workspace's `.claude/settings.json` holds a hook that Claude Code runs after each Edit or Write. It runs
-`.claude/hooks/check-summary.sh`, which passes over any file outside `meeting-notes/` and `playbook/`, and for
+`.claude/hooks/check-summary.sh`, which passes over any file outside `meeting-notes/`, `playbook/` and `shared/`, and for
 a summary runs `chief-of-staff --hook` from the app in /Applications or ~/Applications: the same check as
 Meetings, on that one summary. A save in `playbook/` gets the team playbook's export check instead (0.5.0 or
-later): see "The team playbook" below. What it could not read goes back to Claude, which fixes the summary. The script and the app
+later): see "The team playbook" below. A save of `shared/<name>.md` gets the shared notes' check (0.6.0 or
+later): see "The check on a shared note" below. What it could not read goes back to Claude, which fixes the summary. The script and the app
 only read; they write, change and delete nothing. If the app isn't installed, or is older than 0.4.0, the
 script doesn't start it and the summary is saved unchecked.
 
@@ -168,14 +174,149 @@ holds. Read `.claude/settings.json` in any workspace someone gives you before yo
 
 To add the check to a workspace made before 0.4.0, copy `.claude/settings.json`, `.claude/hooks/` and
 `.claude/skills/` from a new copy of the sample, adding the hook to your `settings.json` if you already have
-one rather than replacing it, and change Kevin to your name in the skill. Your `CLAUDE.md`'s own review
+one rather than replacing it, and change Kevin to your name in each skill. Your `CLAUDE.md`'s own review
 steps can stay or go: both work, but the skill is the one kept up to date.
+
+A workspace made before 0.6.0 has no share-notes or learn-my-voice skill, and its hook passes over a save in
+`shared/`. From a new copy of the sample, replace your `.claude/hooks/check-summary.sh`, copy
+`.claude/skills/share-notes/` and `.claude/skills/learn-my-voice/` (changing Kevin to your name in each), and
+add the standing rule about `shared/` to your `CLAUDE.md`. Don't copy the sample's `templates/voice.md` or
+its `shared/`: they are Kevin's. Help has the steps.
 
 From Terminal, `"/Applications/Chief of Staff for Managers.app/Contents/MacOS/chief-of-staff" --check <folder>`
 runs the same check on a whole workspace without opening a window (`--file meeting-notes/<name>.md` for one
 summary). It prints "Nothing could not be read", or the count and one line for each, and exits 0, 1 when
 something could not be read, or 2 when the folder can't be read as a workspace. With `--playbook` it runs the
 team playbook's export check instead.
+
+### The check on a shared note
+
+A summary in `meeting-notes/` is written for the manager. A shared note is a version written to the other person in the meeting, saved as
+`shared/<the summary's file name>`: a title, then `**For:**`, `**From:**`, `**Meeting:**` and
+`**Source:** meeting-notes/<file name>` lines, then five sections (What we covered, What we decided, Action
+items, Still open from earlier, Your goals). A note may also have one opening line, a paragraph between the
+four lines and the first section, and one closing line, a paragraph after the last section; the check reads
+both as it reads every other line. `--check <folder> --file shared/<name>.md` checks one note and
+prints "Ready to share" (exit 0), or what it found (exit 1); exit 2 when the folder can't be opened or `shared/`
+has no such note. Add `--json` for the same as JSON. A note is not ready to share while the check finds any of:
+
+- no `For:` or `Source:` line, a `For:` person who isn't in `people.md` or is the manager, a source that isn't a
+  summary in `meeting-notes/`, or a `For:` person who is not an attendee of the source;
+- the words "Manager-only", or the mark "(suggested)";
+- six or more words in a row that also stand in the source summary's Other Insights section (outside quotation
+  marks there), in another person's entry under its Goals Review, or in a note in `notes/notes.json`;
+- an action item ID that no summary defines, or one defined in a meeting the `For:` person did not attend;
+- a path under a home folder, or an email address;
+- six or more words in a row that also stand in a row of the source summary that a shared note may not take: an
+  Action Items row marked "(suggested)" or whose Status is Suggested, an Open Items from Earlier Meetings row
+  marked "(suggested…)", or an Open Items row whose ID is defined in a meeting the `For:` person did not attend.
+  An Open Items row with no ID is not such a row.
+
+For words in a row from Other Insights, from another person's Goals Review entry and from a row a shared note may
+not take, a run of words does not count when the same run, whole, also stands in a place of the source summary that
+a shared note may take it from: the Executive Summary; an Action Items row that is not marked "(suggested)"; an
+Open Items from Earlier Meetings row whose ID is defined in a meeting the `For:` person attended (not a row with
+no ID, nor one marked "(suggested…)"); Flip Cards or FAQ; and the `For:` person's own entry under Goals Review. No
+other part of the summary exempts a run, and nothing exempts words from a note in `notes/notes.json`. Table rows
+are compared cell by cell.
+
+Each finding names the file and the line and shows the shared note's own line; it never shows the summary's
+text or a note's. Listed with the result, and never blocking: each person in `people.md` who was not in the
+meeting and is named in the note, with the number of lines that name them. The check reads only: a file in
+`shared/` is never read as a meeting, and nothing is written.
+
+What the check can't catch: it compares words and does not understand them. The same thing said in other
+words, a phrase shorter than six words, something true that this person should not read yet, a mistake in the
+summary itself, and tone all pass. "Ready" means the check found nothing, not that a note is safe to send. Read
+every note before sending it.
+
+### Shared notes
+
+The share-notes skill (`/share-notes meeting-notes/<file name>`, in `.claude/skills/share-notes/`) writes a
+shared note from one summary. With no summary named, it lists the summaries that have no shared note and asks
+which. It writes to the other person as "you", in the format above, and follows `templates/voice.md` when
+there is one; without it, it writes plainly and says so. It never carries anything from Other Insights (the
+Manager-only note included), anything marked or listed as suggested, another person's Goals Review entry (the
+manager's included), an open item from a meeting this person did not attend, Flip Cards or FAQ, or anything
+from `notes/notes.json`, which it does not read. From the Executive Summary it takes only what was said in
+this meeting: not a sentence that says something did not come up, and not one that cites another summary. An
+Open Items row with no ID gives its subject, with what the Executive Summary says was said about it, and
+never its count of times raised, its dates or its "Status now" wording. Your goals gives each goal's name and
+target, then what was said in the meeting that bears on it, with no status label and no figure or assessment
+that was not said. The manager is "I" or "me" throughout, the Action item cells included; What we covered
+has one line per topic and Still open from earlier one line per item. What we decided holds only decisions
+that are not already a row under Action items, and reads "Nothing beyond the action items." when every
+decision is a row there. A line under Still open from earlier says what was said about its item only when
+no line above already says it; otherwise it ends at Open, Done or Dropped. Outside quotation marks a note
+has no "today", "this morning", "tomorrow", "next week" or "last week": it gives the date, or words that
+still read right a week later, and a Due cell gives the date. A note may open with one line, two
+sentences at most: thanks or credit the Executive Summary reports the manager gave in the meeting, in the
+manager's words where it quotes them, and the person's action item with the nearest due date. It may close
+with one sentence from the Closing part of the voice page, when a phrase there fits a written note. Neither
+line adds praise, a promise, a wish or advice that the summary does not report as said: the manager reads
+the note before sending it, and anything warmer is the manager's to add. The app checks the note on each save
+and tells Claude the result. A line the check finds whose content came from a part a note may carry is
+written again, closer to that part's words, and saved again; found again after one rewrite, it is taken out
+and the reply says which fact is missing, for the manager to add by hand. Otherwise a line is taken out only
+when its content came from a part a note never carries. (A line rewritten as "I" can match a row that quotes the manager.) Its
+reply has the same headings every time: what the check found, naming each line it found, where the opening
+and closing lines came from, what it left out by section and count, never by content, and which colleagues
+the note names, with any name in the note that is not in `people.md`. It counts only whole rows, cards,
+entries and points, and of a part says "part of" and nothing more. It never says a note is safe
+to send, and it sends nothing.
+
+So that a shared note can draw on it, the review-transcript skill keeps the Executive Summary to what was
+said in the meeting. A comparison with an earlier meeting, anything from another meeting's summary and
+anything that did not come up go in Other Insights, or in an Open Items row's "Status now". It holds no
+assessment of a person either, such as how they seemed or sounded: that goes in Other Insights, and anything
+about wellbeing in the Manager-only note. Its first sentence may describe the meeting itself: its length
+and its topics. All six of the sample's summaries follow this.
+
+The learn-my-voice skill (`/learn-my-voice`) writes `templates/voice.md`, the voice page: at most fifteen
+lines, about 250 words, from the manager's own lines in `transcripts/` and nothing else. The manager is the
+person marked "me" in `people.md`. Each line is a bullet that starts with its part in bold, one or two lines
+a part: how they open and close, how long their sentences run, phrases they use often (each quoted with its
+meeting date, two meetings in one date list), how they give credit and ask questions, and words they don't
+use. The page has no counts, averages or shares. It is about wording only: no judgment of anyone, and never
+a quote from another person's lines. If the page exists, the
+skill shows what would change and asks before replacing it; with fewer than two transcripts it says the page
+is thin. The app does not read the voice page.
+
+The sample has both skills, a voice page made from its two transcripts, and one shared note,
+`shared/2026-09-08_kevin-praveen_1on1.md`, written by following the share-notes skill. A new workspace has both
+skills, and no voice page and no shared notes.
+
+### Shared notes on the Meetings page
+
+A shared note belongs to the summary its `**Source:**` line names, whatever the note's own file is called.
+
+- On the Meetings page each summary has one line: "No shared note", "Shared note: ready", or "Shared note: not
+  ready" with the number of things the check found. Notes whose Source names no summary are listed in one
+  notice, by file name, as could not be matched to a meeting.
+- A meeting's own page has a Shared note block: the state; for a note that is not ready, each finding with its
+  line number and the note's own line; and "Before sending, read the lines that name:" with the colleagues
+  the check lists and their line counts. A finding shows only the shared note's own line, never the
+  summary's Other Insights, a Manager-only note or one of your notes between meetings.
+- **View** opens the note on a page of its own, formatted like a summary, with its state at the top, Copy and
+  a link back to the meeting. The note is shown whole: it is what would be sent.
+- When the app's window becomes active again, say on coming back from Terminal, the open page reads its
+  shared-note parts again and redraws only those: the Meetings list's per-summary lines and its notice, a
+  meeting's Shared note block, or the View page. When nothing has changed, nothing is drawn. Nothing else on
+  the page is drawn again, the scroll position stays, and nothing is written.
+- **Copy** puts the note on the clipboard as formatted text, with the note's Markdown as the plain-text form,
+  so it pastes with its headings, lists and tables into mail or a document, and as Markdown into a plain-text
+  field. The copy leaves out the note's `**Source:**` line in both forms, since the person receiving the note
+  has no use for a file name from the manager's workspace; View still shows it, and the file is not changed.
+  It replaces what the clipboard held. The app checks the note again at that moment: while the check
+  finds anything, Copy is off and says why, the core refuses to hand over the note's content for copying, and
+  there is no way to skip the check in the app.
+- With no note, the block has one button, **Write shared notes in Claude Code**, which opens Terminal in the
+  workspace with `/share-notes meeting-notes/<the summary's file name>`. This is the one button that carries a file name into a command, so it starts only for a
+  summary the app lists whose name is made of letters (A to Z), digits, ".", "-" and "_", and never one with
+  ".." in it. For any other name it is off, nothing is copied or run, and the page says the name can't be
+  passed to Terminal: rename the summary, or type the command yourself.
+
+Opening these pages, View and Copy write nothing in the workspace. Copy and the button are in the app only.
 
 ### The team playbook
 
@@ -237,6 +378,8 @@ line, `@team-rules.md`. Use one route, not both.
 | To do this | Type this |
 |---|---|
 | Turn a transcript into a meeting summary | `/review-transcript transcripts/Riley 1-1 - 20260929.txt`, or `Review the transcript transcripts/Riley 1-1 - 20260929.txt` |
+| Write the version of a summary to send to the other person | `/share-notes meeting-notes/2026-09-15_kevin-sam_1on1.md` |
+| Describe how you word things, for shared notes to follow | `/learn-my-voice` |
 | Prepare before you ask someone for something | `Use the negotiation-prep agent. I want to ask Praveen to run pairing sessions with Riley.` |
 | Check a plan against your own coaching points | `Use the blind-spot-check agent on this plan: <your plan or draft message>` |
 
@@ -280,8 +423,11 @@ kind, the most common first, with a count for each; open a group to see its file
 
 ### Before you start
 
-- The sample has one transcript to try, `transcripts/Riley 1-1 - 20260929.txt`. A new workspace has an empty
-  `transcripts/` folder: put your transcripts in it.
+- The sample has two transcripts to try, `transcripts/Praveen 1-1 - 20260922.txt` and
+  `transcripts/Riley 1-1 - 20260929.txt`. A new workspace has an empty `transcripts/` folder: put your
+  transcripts in it.
+- Before you record a meeting: ask the people in it, follow your company's rules, and know that Claude Code
+  sends what it reads to the model. Help says more, under "Before you record".
 - The coach reads the meeting date from inside the transcript, in whatever form it is written, and saves the
   summary as YYYY-MM-DD_<transcript name>.md. The app reads the meeting's date from the start of that name. If
   the date is unclear, the coach asks.
@@ -333,7 +479,8 @@ as YYYY-MM-DD.`
 - Start a new Claude Code session after a change. Claude Code reads `CLAUDE.md` when a session starts.
 - The sample's `CLAUDE.md` opens by naming its manager, Kevin, and a fictional company, Harborline Cloud.
   Kevin's name is also in later rules of `CLAUDE.md`, in the weekly-brief section, in each agent's
-  `description:` line, in the review-transcript skill and in the summary template. Change these to your own name, role and company first.
+  `description:` line, in each skill and in the summary template. Change these to your own name, role and company first.
+  The sample's `templates/voice.md` describes Kevin's wording, and its `shared/` holds a note of his: delete both.
 
 ### Your own goals
 
@@ -454,9 +601,11 @@ inside it. That rule has not been run again.
 
 It reads `meeting-notes/*.md`, `people.md`, `CLAUDE.md`, `.claude/agents/*.md`, `.claude/skills/*/SKILL.md`,
 `library/books.json` and the
-notes files it lists, `corrections/corrections.json`, `actions/ledger.json` and `notes/notes.json`, and, for the
+notes files it lists, `corrections/corrections.json`, `actions/ledger.json` and `notes/notes.json`, for the
+shared notes on the Meetings page `shared/*.md`, and, for the
 Playbook page, `playbook/rules.md`, `playbook/skills/*/SKILL.md`, `playbook/agents/*.md`, `playbook/hooks/*.sh`
-and `playbook/CHANGELOG.md`, and for its export check the other files in each skill's folder.
+and `playbook/CHANGELOG.md`, and for its export check the other files in each skill's folder. It does not
+read `transcripts/`, `goals/` or `templates/`, the voice page included: Claude Code does.
 
 It writes only four files in the workspace:
 
@@ -467,8 +616,9 @@ It writes only four files in the workspace:
 - `library/books.json`
 - `corrections/corrections.json`
 
-It never writes a summary, `people.md`, `CLAUDE.md`, an agent, a skill or anything in `playbook/`, and
-`--check` and `--hook` write nothing at all. An export of the team playbook writes one new folder outside the
+It never writes a summary, `people.md`, `CLAUDE.md`, an agent, a skill or anything in `playbook/`,
+`shared/` or `templates/`, and `--check` and `--hook` write nothing at all. Copy on a shared note writes no file: it puts the
+note on the clipboard, and only when you click it. An export of the team playbook writes one new folder outside the
 workspace, where you choose, and only when you ask for it: it never replaces a file or folder, and it refuses
 a place inside the workspace. Each save goes to a temporary file that is
 then renamed over the old one, and fields the app doesn't use are kept as they were. If one of these files
@@ -485,6 +635,8 @@ Outside the workspace it writes one small file, holding the workspace folder's p
 The app opens no network port and makes no network calls. Its pages can load nothing from outside the app,
 and links to websites open in your default browser, not in the app. Manager-only notes and the text of your
 notes between meetings are removed by the core before a page receives them, unless you turn the switch on.
+The pages have no way to the clipboard: Copy on a shared note is done by the app, which is handed the note
+only when its check finds nothing.
 
 ## Build from source
 
@@ -517,7 +669,7 @@ that listens on 127.0.0.1 while they run; it is never part of the app. Each test
 server reads it; the app always counts from the real date.
 
 `SPEC.md` is the spec of Mission Control Native 0.1.1, kept as it was, with every decision made while
-building it.
+building it. The decisions made for shared notes in 0.6.0 are added at its end.
 
 ## Known limits
 

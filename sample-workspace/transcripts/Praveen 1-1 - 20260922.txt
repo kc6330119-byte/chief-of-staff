@@ -1,0 +1,42 @@
+Kevin / Praveen 1:1 · 22 September 2026, 2:10pm
+Fictional sample for a public YouTube video. Kevin Collins is the only real person. Harborline Cloud and everyone else are invented.
+
+[00:00] Kevin Collins: Hey Praveen. You got a two a.m. call last week. How are you doing? Really.
+[00:06] Praveen Iyer: Honestly? Tired. I was up from two to four on Thursday night and back on shift at eight. But it was a good call to get.
+[00:15] Kevin Collins: Say more about that.
+[00:17] Praveen Iyer: Riley hit the replica rebuild and stopped at step six. Didn't guess, didn't push on. Called me. I talked and Riley typed. Forty-one minutes.
+[00:28] Kevin Collins: What did you see in how Riley handled it?
+[00:31] Praveen Iyer: Calm. Read every step out loud before running it. The problem wasn't Riley. Step six says "verify the snapshot" and that's all it says. I know how to check it because I've done it. It's in my head, not in the runbook.
+[00:46] Kevin Collins: Who should write it down?
+[00:48] Praveen Iyer: Riley. Writing it is how it sticks. I'll review it. I'll ask Riley to do it while it's fresh.
+[00:55] Kevin Collins: Good. You picked up at two in the morning and let Riley do the typing. That's the mentoring I asked you for. Thank you.
+[01:03] Praveen Iyer: It's the best part of the job right now.
+[01:06] Kevin Collins: Now the review. Where are the numbers?
+[01:09] Praveen Iyer: Two sessions so far. We deleted seven rules and tuned four. Noise pages went from nine a week to four.
+[01:17] Kevin Collins: I took those numbers to Dana this morning, with your name on them. And I owe you an apology first. In July I told you I'd ask her for the alert-hygiene sprint. I didn't ask until today. That's on me.
+[01:30] Praveen Iyer: I'd stopped expecting it, to be honest.
+[01:33] Kevin Collins: I know. She said yes. Two weeks, starting next sprint.
+[01:37] Praveen Iyer: Okay. That's good news. Who runs it?
+[01:40] Kevin Collins: That's my question for you. Would you want to scope it? Or does that land on a plate that's already full?
+[01:47] Praveen Iyer: I'd want to. It's the same list we work through in the review. But something has to come off. The scheduler pairing with Sam, for those two weeks.
+[01:57] Kevin Collins: Done. I'll tell Sam today. Can you have a scope to me by Monday?
+[02:01] Praveen Iyer: Monday works. One page.
+[02:04] Kevin Collins: And the PingPost dedupe?
+[02:06] Praveen Iyer: Goes in on Thursday. Three failures in a row before it pages. Riley's five noise pages last week were mostly PingPost, so it can't come soon enough.
+[02:16] Kevin Collins: One I haven't asked about in three meetings, and I should have. The design review for ACT-111. Where is it?
+[02:23] Praveen Iyer: Nowhere. Half a page of notes. Every time I sit down to it, a page comes in.
+[02:29] Kevin Collins: What would it take?
+[02:31] Praveen Iyer: Two afternoons with nobody on me.
+[02:34] Kevin Collins: Pick them, put them on the calendar, and I'll keep people off you. When will I see a first draft?
+[02:40] Praveen Iyer: Friday, October ninth.
+[02:43] Kevin Collins: I'll hold you to that one, in a good way. The pilot. Shadow mode starts in October. Still want its noise labels in the review?
+[02:51] Praveen Iyer: As a second opinion. I still decide.
+[02:54] Kevin Collins: You still decide.
+[02:56] Praveen Iyer: One for you. Any news on the backfill for Marco's role?
+[03:00] Kevin Collins: No. And I didn't raise it with Dana this morning, which I should have. I'll raise it at my next one-on-one with her.
+[03:08] Praveen Iyer: Okay. The extra shifts are better with Riley on the rotation, but they're not gone.
+[03:14] Kevin Collins: Understood. So, from you: the sprint scope by Monday, the dedupe on Thursday, the design review draft on October ninth, and you'll ask Riley for the snapshot write-up. From me: Sam today, your two afternoons kept clear, and the backfill with Dana. Did I miss anything?
+[03:31] Praveen Iyer: No, that's it.
+[03:33] Kevin Collins: Anything you need from me that we haven't said?
+[03:36] Praveen Iyer: Just the calendar cover.
+[03:38] Kevin Collins: You'll have it. See you in two weeks.

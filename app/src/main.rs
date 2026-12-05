@@ -4,6 +4,7 @@
 mod actions;
 mod check;
 mod cli;
+mod copy;
 mod export;
 mod hook;
 mod settings;
@@ -45,6 +46,12 @@ fn main() {
         .register_asynchronous_uri_scheme_protocol(SCHEME, |ctx, request, responder| {
             let app = ctx.app_handle().clone();
             std::thread::spawn(move || responder.respond(answer(&app, request)));
+        })
+        // The main window became active again: its page reads its shared-note parts again (copy.rs, `active`).
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::Focused(true) = event {
+                if window.label() == WINDOW { copy::active(window.app_handle()); }
+            }
         })
         .menu(menu)
         .on_menu_event(|app, event| match event.id().as_ref() {

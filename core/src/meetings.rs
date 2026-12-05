@@ -707,10 +707,18 @@ pub fn meetings_overview(ws: &Workspace, demo: bool) -> Result<Value, Error> {
         row["chip"] = card.map_or(Value::Null, |c| c["chip"].clone());
         row
     }).collect();
+    // Each summary's shared note (0.6.0): whether shared/ has one that names it, and whether it is ready; and the notes
+    // that name no summary.
+    let files: Vec<String> = o.meetings.iter().map(|m| m.file.clone()).collect();
+    let (mut shared, shared_unmatched) = crate::shared::for_meetings(ws, &files)?;
     Ok(json!({
         "asOf": o.as_of,
         "asOfIsNewestMeeting": o.as_of_is_newest_meeting,
-        "meetings": o.meetings.iter().map(|m| json!({ "file": m.file, "date": m.date, "title": m.title, "people": m.people, "type": m.kind })).collect::<Vec<_>>(),
+        "meetings": o.meetings.iter().map(|m| json!({
+            "file": m.file, "date": m.date, "title": m.title, "people": m.people, "type": m.kind,
+            "shared": shared.remove(&m.file).unwrap_or(Value::Null),
+        })).collect::<Vec<_>>(),
+        "sharedUnmatched": shared_unmatched,
         "owners": action_item_owners(tracked.iter()),
         "tracked": tracked,
         "peopleFile": { "file": PEOPLE_FILE, "fileFound": o.people.found },

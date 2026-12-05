@@ -24,6 +24,7 @@ pub mod paths;
 pub mod people;
 pub mod people_page;
 pub mod playbook;
+pub mod shared;
 pub mod store;
 pub mod today;
 
@@ -59,6 +60,9 @@ pub enum Error {
     /// A meeting name that is not one of the summaries listed from meeting-notes/: 404, sent as
     /// { error, noSummary } so the page can show a plain notice naming it (decision 76).
     NoSummary(String),
+    /// A name that is not one of the shared notes listed from shared/: 404, sent as { error, noSharedNote } so the page
+    /// can show a plain notice naming it, as for a summary.
+    NoSharedNote(String),
     /// A name in a person's address that is no one in people.md, or is "me": 404, sent as { error, noPerson } so the
     /// page can show a plain notice naming it.
     NoPerson(String, String),
@@ -267,7 +271,7 @@ enum Route {
     Board, AddCard, EditCard(String), MoveCard(String), AcceptCard(String), DeleteCard(String),
     Library, Notes, AddBook, EditBook(String),
     Corrections, AddCorrection, Agents, Playbook, People, Person(String), PersonAct(String, String, String),
-    AddNote, EditNote(String), DeleteNote(String), Help,
+    AddNote, EditNote(String), DeleteNote(String), Help, SharedNote,
 }
 
 /// The route for a method and path: Ok(route), Err(true) if the path exists for another method, Err(false) if none.
@@ -308,6 +312,7 @@ fn match_route(method: &str, path: &str) -> Result<Route, bool> {
         ("PUT", note.clone().map(Route::EditNote)),
         ("DELETE", note.map(Route::DeleteNote)),
         ("GET", (path == "/api/help").then_some(Route::Help)),
+        ("GET", (path == "/api/shared").then_some(Route::SharedNote)),
     ];
     let mut path_matched = false;
     for (m, route) in candidates {
@@ -365,6 +370,35 @@ impl Core {
         playbook::check(&self.ws)
     }
 
+    /// One shared note, read and checked (0.6.0 step 1), for the app's check mode and its hook: `name` is its file name
+    /// in shared/. None when shared/ has no such note. Read-only.
+    pub fn shared_check(&self, name: &str) -> Result<Option<shared::SharedNote>, Error> {
+        let _one_at_a_time = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        shared::check(&self.ws, name)
+    }
+
+    /// Every shared note in shared/, read and checked. Read-only.
+    pub fn shared_notes(&self) -> Result<Vec<shared::SharedNote>, Error> {
+        let _one_at_a_time = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        shared::load(&self.ws)
+    }
+
+    /// A shared note's content for copying (0.6.0 step 2), for the app's Copy: handed over only when the check finds
+    /// nothing in the note, and otherwise what the check found. None when shared/ has no such note. No request a page
+    /// can make answers with it. Read-only.
+    pub fn shared_copy(&self, name: &str) -> Result<Option<Result<shared::Copy, Vec<shared::Finding>>>, Error> {
+        let _one_at_a_time = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        shared::copy(&self.ws, name)
+    }
+
+    /// What Claude Code is started with to write the shared note of a summary, for the app's "Write shared notes in
+    /// Claude Code": None unless `name` is one of the summaries listed from meeting-notes/ and is made of letters,
+    /// digits, ".", "-" and "_". Read-only.
+    pub fn share_notes_prompt(&self, name: &str) -> Result<Option<String>, Error> {
+        let _one_at_a_time = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        shared::share_notes_prompt(&self.ws, name)
+    }
+
     fn log_warnings(&self, warnings: &Value) {
         let mut seen = self.seen_warnings.lock().unwrap();
         for w in warnings.as_array().into_iter().flatten() {
@@ -385,6 +419,9 @@ impl Core {
             Err(Error::NotFound) => Response::error(404, "File not found"),
             Err(Error::NoSummary(name)) => Response::json(404, &json!({
                 "error": format!("There is no summary named \"{name}\" in meeting-notes/."), "noSummary": name,
+            })),
+            Err(Error::NoSharedNote(name)) => Response::json(404, &json!({
+                "error": format!("There is no shared note named \"{name}\" in shared/."), "noSharedNote": name,
             })),
             Err(Error::NoPerson(name, message)) => Response::json(404, &json!({ "error": message, "noPerson": name })),
             Err(Error::Internal(m)) => {
@@ -510,6 +547,9 @@ impl Core {
                 Some(text) => json!({ "html": markdown::render_help(text, self.actions) }),
                 None => return Err(Error::Status(404, "The Help page is missing from the app.".into())),
             },
+            // One shared note, drawn whole, with what the check found. Its content for copying is not here: the app
+            // asks the core for that itself (shared_copy), and gets it only when the check finds nothing.
+            Route::SharedNote => shared::note_page(ws, &param("file").unwrap_or_default())?,
         })
     }
 
@@ -544,6 +584,8 @@ impl Core {
             "html": body, "privateNotes": rendered.private_notes,
             // "Since this meeting": my notes that name it, and the box to add one. The summary itself is never edited.
             "notes": notes::meeting_block(&self.ws, self.demo(), file, show_private)?,
+            // "Shared note": the notes in shared/ that name this summary, with what the check found in each.
+            "shared": shared::meeting_block(&self.ws, file)?,
         }))
     }
 }

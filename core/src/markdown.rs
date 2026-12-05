@@ -270,10 +270,45 @@ fn render(src: &str, show_private: bool, actions: bool) -> Rendered {
     handle_private(doc, &lines, show_private, &mut count, &mut private);
     let mut html = String::new();
     Formatter::format_document(doc, &opts, &mut html, Context { private, actions }).expect("formatting to a String");
-    // Each table fills a block of its own, which scrolls sideways when the table can't fit. Raw HTML in the source
-    // is escaped above, so these tags are only ever the formatter's.
-    let html = html.replace("<table>", "<div class=\"table-scroll\"><table>").replace("</table>", "</table></div>");
-    Rendered { html, private_notes: count }
+    Rendered { html: tables_in_blocks(&html), private_notes: count }
+}
+
+/// Each table fills a block of its own, which scrolls sideways when the table can't fit. Raw HTML in the source is
+/// escaped by the formatter, so these tags are only ever the formatter's.
+fn tables_in_blocks(html: &str) -> String {
+    html.replace("<table>", "<div class=\"table-scroll\"><table>").replace("</table>", "</table></div>")
+}
+
+/// The same formatting with nothing held back and nothing marked as private: every line of the source is drawn.
+fn format_whole(src: &str) -> String {
+    let arena = Arena::new();
+    let opts = options();
+    let doc = parse_document(&arena, src, &opts);
+    // A shared note's header is lines that each start with a name in bold ("**For:** …", "**From:** …"). Markdown
+    // alone would run them into one line; here each such line is drawn on its own, as it is written.
+    let labelled = |n: Option<&comrak::nodes::AstNode>| n.is_some_and(|n| matches!(n.data.borrow().value, NodeValue::Strong));
+    for node in doc.descendants() {
+        let soft = matches!(node.data.borrow().value, NodeValue::SoftBreak);
+        if soft && labelled(node.next_sibling()) && labelled(node.parent().and_then(|p| p.first_child())) {
+            node.data.borrow_mut().value = NodeValue::LineBreak;
+        }
+    }
+    let mut html = String::new();
+    Formatter::format_document(doc, &opts, &mut html, Context::default()).expect("formatting to a String");
+    html
+}
+
+/// A shared note on its own page (0.6.0): drawn as a summary is, but whole. A shared note is what would be sent, so
+/// the page shows all of it; a line the check finds something in is still there to be read.
+pub fn render_whole(src: &str) -> String {
+    tables_in_blocks(&format_whole(src))
+}
+
+/// A shared note as the formatted text that is copied (0.6.0): the same formatting, as HTML that stands on its own
+/// when pasted into a message or a document. It says its encoding first, and a table carries its own lines, since
+/// where it is pasted has none of the app's styles.
+pub fn render_for_copy(src: &str) -> String {
+    format!("<meta charset=\"utf-8\">{}", format_whole(src).replace("<table>", "<table border=\"1\" cellspacing=\"0\" cellpadding=\"6\" style=\"border-collapse: collapse;\">"))
 }
 
 /// A list item's own text, as runs of text each marked bold or not.
@@ -469,6 +504,29 @@ mod tests {
         assert_eq!(render_help("[x](action:setup) [y](action:agent:risk-radar)", true),
             "<p><a class=\"action-link\" href=\"action:setup\">x</a> <a class=\"action-link\" href=\"action:agent:risk-radar\">y</a></p>\n");
         assert_eq!(render_help("[x](action:Setup) [y](action:setup;ls)", true), "<p>x y</p>\n");
+    }
+
+    #[test]
+    fn a_shared_note_is_drawn_whole_and_its_copy_stands_on_its_own() {
+        let src = "# Title\n\n**For:** Sam\n**From:** Kit\nand more\n\nA line\n**not** a label\n\n- a\n- **Manager-only note:** kept\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\nSee <b>x</b> [l](action:setup) [w](https://example.com)\n";
+        let whole = render_whole(src);
+        // Nothing is held back and nothing is marked: the note is what would be sent.
+        assert!(whole.contains("<li><strong>Manager-only note:</strong> kept</li>") && !whole.contains("private-note"), "{whole}");
+        assert!(whole.contains("<div class=\"table-scroll\"><table>"), "{whole}");
+        // As everywhere: raw HTML is text, and an action: link is only its text.
+        assert!(whole.contains("&lt;b&gt;x&lt;/b&gt; l ") && !whole.contains("<b>") && !whole.contains("action:"), "{whole}");
+        // Header lines, each starting with a name in bold, stay on lines of their own; any other line break is a space.
+        assert!(whole.contains("<p><strong>For:</strong> Sam<br><strong>From:</strong> Kit\nand more</p>"), "{whole}");
+        assert!(whole.contains("<p>A line\n<strong>not</strong> a label</p>"), "{whole}");
+        let copy = render_for_copy(src);
+        assert!(copy.contains("<strong>For:</strong> Sam<br><strong>From:</strong> Kit"), "{copy}");
+        assert!(copy.starts_with("<meta charset=\"utf-8\"><h1>Title</h1>"), "{copy}");
+        assert!(copy.contains("<table border=\"1\" cellspacing=\"0\" cellpadding=\"6\" style=\"border-collapse: collapse;\">") && !copy.contains("table-scroll") && !copy.contains("class="), "{copy}");
+        assert!(copy.contains("<strong>Manager-only note:</strong> kept") && !copy.contains("<b>") && !copy.contains("action:"), "{copy}");
+        assert!(copy.contains("<a href=\"https://example.com\">w</a>"), "{copy}");
+        // The rest is the same formatting, tag for tag.
+        assert_eq!(copy.replace("<meta charset=\"utf-8\">", "").replace(" border=\"1\" cellspacing=\"0\" cellpadding=\"6\" style=\"border-collapse: collapse;\"", ""),
+            whole.replace("<div class=\"table-scroll\">", "").replace("</table></div>", "</table>"));
     }
 
     #[test]

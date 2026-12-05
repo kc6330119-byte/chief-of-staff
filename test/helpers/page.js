@@ -73,10 +73,12 @@ export async function openPage(site, hash, { config = { demo: true } } = {}) {
     documentElement: element('html'),
     body: element('body'),
   };
+  // Every request the script made, as "GET /api/meetings", in order.
+  const requests = [];
   const context = vm.createContext({
     document,
     location: { hash },
-    fetch: (p, opts) => fetch(new URL(p, site.base + '/'), opts),
+    fetch: (p, opts) => { requests.push(`${opts?.method || 'GET'} ${p}`); return fetch(new URL(p, site.base + '/'), opts); },
     ResizeObserver: class { observe() {} disconnect() {} },
     Date: fixedDate(site.today),
     requestAnimationFrame: (fn) => setTimeout(fn, 0),
@@ -88,14 +90,44 @@ export async function openPage(site, hash, { config = { demo: true } } = {}) {
   });
   context.window = context;
   context.scrollY = 0;
-  context.addEventListener = () => {};
-  context.scrollTo = () => {};
+  // What the script listens for on the window ('app-said', the app's one line after a Copy), so a test can send one.
+  const windowListeners = {};
+  context.addEventListener = (type, fn) => { (windowListeners[type] ||= []).push(fn); };
+  // Where the script scrolled the window to, in order, so a test can see that a part drawn again left it alone.
+  const scrolls = [];
+  context.scrollTo = (x, y) => { scrolls.push([x, y]); };
+  context.scrollBy = (x, y) => { scrolls.push(['by', x, y]); };
   // The script ends by calling start(), which routes without waiting; route() is awaited here instead.
   vm.runInContext(SCRIPT.replace(/\nstart\(\);\s*$/, '\n'), context, { filename: 'app.js' });
   await vm.runInContext(`state.config = ${JSON.stringify(config)}; route()`, context);
 
   const page = {
     el: byId,
+    // Sends the window an event, as the app does when it has something to say, and waits for the page to react. The
+    // script's start() is not run here, so the listener it would add is added on the first call.
+    async say(detail) {
+      if (!windowListeners['app-said']) vm.runInContext("window.addEventListener('app-said', (e) => appSaid(e.detail))", context);
+      await vm.runInContext(`appSaid(${JSON.stringify(detail)})`, context);
+    },
+    // Tells the page the app's window became active again, as the app does, and waits for the page to react.
+    async active() {
+      await vm.runInContext('appActive()', context);
+    },
+    // Every scroll of the window the script asked for so far, and every request it made.
+    scrolls,
+    requests,
+    // Puts the window where a person scrolled it to.
+    scrolledTo(x, y) { context.scrollX = x; context.scrollY = y; },
+    // Counts each time the script draws into one of these elements from now on: { id: times }.
+    watch(...ids) {
+      const drawn = Object.fromEntries(ids.map((id) => [id, 0]));
+      for (const id of ids) {
+        const el = byId(id);
+        let html = el.innerHTML;
+        Object.defineProperty(el, 'innerHTML', { configurable: true, get: () => html, set: (v) => { html = v; drawn[id] += 1; } });
+      }
+      return drawn;
+    },
     // Opens another address in the same page, as following a link does; what the page keeps in its state stays. The
     // elements the last page drew are dropped, with their listeners, as a page drawn anew replaces them.
     async go(to) {

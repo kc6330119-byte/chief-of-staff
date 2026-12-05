@@ -682,6 +682,36 @@ span.note-person { color: var(--text); }
 .meeting-card:hover { border-color: var(--accent); color: var(--text); }
 .meeting-date { font-weight: 600; font-variant-numeric: tabular-nums; }
 .meeting-type { color: var(--muted); font-size: 13px; }
+/* A summary's one line about its shared note, under the attendees. */
+.meeting-main { min-width: 0; }
+.meeting-card .meeting-people, .meeting-shared { display: block; }
+.meeting-shared { margin-top: 2px; color: var(--muted); font-size: 13px; }
+.meeting-shared.is-ready { color: var(--good); }
+.meeting-shared.is-not-ready { color: var(--late); }
+#shared-unmatched { margin: 12px 0 0; overflow-wrap: anywhere; }
+
+/* ---------- shared notes: the block on a meeting's page, and a note's own page ---------- */
+.shared-block { max-width: 820px; margin: 8px 0 20px; padding: 14px 20px 16px; border: 1px solid var(--border); border-radius: var(--radius-panel); background: var(--panel); font-size: 14px; overflow-wrap: anywhere; }
+.shared-block h2 { margin: 0 0 6px; font-size: 15px; }
+.shared-block p { margin: 0; }
+.shared-block.is-ready { border-color: var(--good-border); background: var(--good-bg); }
+.shared-block.is-blocked { border-color: var(--late-border); background: var(--late-tile); }
+.shared-note + .shared-note { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+.shared-note.is-ready .shared-state strong { color: var(--good); }
+.shared-note.is-blocked .shared-state strong { color: var(--late); }
+.shared-findings { margin: 10px 0 0; padding: 0; list-style: none; }
+.shared-finding { margin: 8px 0 0; }
+.shared-found { display: block; }
+/* The shared note's own line, as the note has it. */
+.shared-quote { display: block; margin: 3px 0 0; padding: 4px 10px; border-left: 3px solid var(--late-border); background: var(--panel); color: var(--muted); font-size: 13px; white-space: pre-wrap; }
+.shared-block .shared-colleagues { margin-top: 12px; }
+.shared-block .shared-run { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-top: 12px; }
+.shared-why { flex: 1 1 16rem; color: var(--muted); font-size: 13px; }
+.btn.is-off:disabled { cursor: not-allowed; }
+.shared-block .shared-unmatched { margin-top: 10px; color: var(--muted); font-size: 13px; }
+.shared-block .shared-status { margin-top: 8px; font-size: 13px; font-weight: 600; color: var(--good); }
+.shared-status:empty { display: none; }
+.shared-status.is-error { color: var(--late); }
 
 .back { font-size: 14px; font-weight: 600; text-decoration: none; }
 .reader-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
